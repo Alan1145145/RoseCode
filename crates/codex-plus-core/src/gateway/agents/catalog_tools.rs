@@ -2,10 +2,6 @@
 //!
 //! 写法参考 [`super::catalog_core`]。文件末尾是几种格式共用的小工具：YAML 二级键的保注释改写、
 //! TOML 表的逐级建立、JSON 值转 TOML 值、dsh 补丁列表的条目读取。
-//!
-//! 没有接入的：Antigravity CLI（agy）。它的 Gemini 端点和 Key 只从启动时的环境变量
-//! （`GOOGLE_GEMINI_BASE_URL` / `GEMINI_API_KEY`）读，没有 `.env` 也没有配置项，
-//! 只改文件接不进来。
 
 use std::path::{Path, PathBuf};
 

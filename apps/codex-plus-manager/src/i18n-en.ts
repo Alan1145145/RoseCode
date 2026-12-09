@@ -2671,6 +2671,7 @@ export const EN_PLAIN: Record<string, string> = {
   "未实现": "Not implemented",
   "未检查": "Not checked",
   "未检测到": "Not detected",
+  "请使用支持 Enterprise Gateway 的 Antigravity 版本，接入后重开 agy 或桌面版。": "Use an Antigravity version with Enterprise Gateway support. Restart agy or Antigravity Desktop after connecting.",
   "未检测到 Codex 应用版本。": "Codex app version not detected.",
   "未知": "Unknown",
   "未知作者": "Unknown author",

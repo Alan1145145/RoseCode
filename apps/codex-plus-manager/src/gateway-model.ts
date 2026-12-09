@@ -213,6 +213,8 @@ export type GatewayAgentView = {
   /** 通用 Agent：在 Agent 里怎么切模型、接入后要不要重启等提示。 */
   hint?: string;
   enabled: boolean;
+  /** 已安装或接入后可操作。旧版后端未提供此字段。 */
+  available?: boolean;
   /** 原生配置可能仍由网关管理，即使绑定记录已经关闭。 */
   requiresDisconnectPreview?: boolean;
   baseUrl: string;

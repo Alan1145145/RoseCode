@@ -96,6 +96,8 @@ pub struct GatewayAgentView {
     /// 通用 Agent：在 Agent 里怎么切模型、接入后要不要重启等提示。
     pub hint: String,
     pub enabled: bool,
+    /// 部分常用 Agent 在未检测到客户端时也显示，供用户查看接入范围。
+    pub available: bool,
     /// 绑定记录可能已关闭，但原生配置仍由网关管理；直连前仍须确认还原。
     pub requires_disconnect_preview: bool,
     pub base_url: String,
@@ -191,14 +193,28 @@ pub struct GatewayPayload {
 
 const GATEWAY_AGENTS: &[ToolId] = &[ToolId::Codex, ToolId::Claude, ToolId::Grok];
 
-/// 界面上列出的 Agent：三个内置的，加上本机装了（或已经接入过）的通用 Agent。
-fn listed_agents(gateway: &GatewaySettings) -> Vec<ToolId> {
-    let env = codex_plus_core::gateway::agents::AgentEnv::current();
-    let mut agents = GATEWAY_AGENTS.to_vec();
+const DISCOVERABLE_GATEWAY_AGENTS: &[&str] = &[
+    "claude-desktop",
+    "gemini-cli",
+    "opencode",
+    "openclaw",
+    "hermes",
+    "pi",
+    "minimax-code",
+    "antigravity",
+];
+
+/// 常用 Agent 始终可见；其他通用 Agent 仍按安装或绑定状态列出。
+fn listed_agents(
+    gateway: &GatewaySettings,
+    env: &codex_plus_core::gateway::agents::AgentEnv,
+) -> Vec<(ToolId, bool)> {
+    let mut agents: Vec<_> = GATEWAY_AGENTS.iter().cloned().map(|agent| (agent, true)).collect();
     for spec in codex_plus_core::gateway::agents::all() {
         let connected = gateway.bindings.get(spec.id).is_some_and(|binding| binding.enabled);
-        if connected || codex_plus_core::gateway::agents::installed(spec, &env) {
-            agents.push(ToolId::Unknown(spec.id.to_string()));
+        let available = connected || codex_plus_core::gateway::agents::installed(spec, env);
+        if available || DISCOVERABLE_GATEWAY_AGENTS.contains(&spec.id) {
+            agents.push((ToolId::Unknown(spec.id.to_string()), available));
         }
     }
     agents
@@ -369,9 +385,9 @@ fn build_payload(settings: &BackendSettings, gateway: GatewaySettings) -> Gatewa
     let drift_ctx = ApplyContext::default_paths(port);
     let helper_running = codex_plus_core::resident_helper::resident_helper_port().is_some();
     let activity = activity::snapshot();
-    let agents = listed_agents(&gateway)
+    let agents = listed_agents(&gateway, &drift_ctx.agent_env)
         .iter()
-        .map(|agent| {
+        .map(|(agent, available)| {
             let binding = gateway.binding(agent);
             let enabled = binding.is_some_and(|binding| binding.enabled);
             let (default_model, default_selection_status, default_model_differs) = binding
@@ -379,13 +395,19 @@ fn build_payload(settings: &BackendSettings, gateway: GatewaySettings) -> Gatewa
                 .unwrap_or_default();
             GatewayAgentView {
                 agent: agent.as_str().to_string(),
-                name: codex_plus_core::tools::tool_display_name(agent).to_string(),
+                name: if *agent == ToolId::Grok {
+                    "Grok Build"
+                } else {
+                    codex_plus_core::tools::tool_display_name(agent)
+                }
+                .to_string(),
                 version: agent_version(agent),
                 config_path: agent_config_path(agent),
                 hint: codex_plus_core::gateway::agents::spec(agent.as_str())
                     .map(|spec| spec.hint.to_string())
                     .unwrap_or_default(),
                 enabled,
+                available: *available,
                 requires_disconnect_preview: enabled
                     || match agent {
                         ToolId::Codex => settings.active_relay_id == apply::CODEX_GATEWAY_RELAY_ID,
@@ -407,16 +429,16 @@ fn build_payload(settings: &BackendSettings, gateway: GatewaySettings) -> Gatewa
                                 .unwrap_or_default();
                         found
                     }),
-                diagnostics: Some(codex_plus_core::gateway::diagnostics::inspect(
+                diagnostics: available.then(|| codex_plus_core::gateway::diagnostics::inspect(
                     &drift_ctx,
                     agent,
                     &gateway,
                     helper_running,
                     &activity,
                 )),
-                own_models: codex_plus_core::gateway::own_models::own_models(
-                    &drift_ctx, agent, binding,
-                ),
+                own_models: available
+                    .then(|| codex_plus_core::gateway::own_models::own_models(&drift_ctx, agent, binding))
+                    .flatten(),
             }
         })
         .collect();
@@ -2118,6 +2140,29 @@ fn parse_version(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::parse_version;
+
+    #[test]
+    fn requested_gateway_agents_stay_visible_when_clients_are_missing() {
+        use codex_plus_core::gateway::agents::AgentEnv;
+        use codex_plus_core::gateway::store::{AgentBinding, GatewaySettings};
+
+        let home = tempfile::tempdir().unwrap();
+        let env = AgentEnv::at(home.path());
+        let mut gateway = GatewaySettings::default();
+        let listed = super::listed_agents(&gateway, &env);
+        assert_eq!(listed.len(), 11);
+        for id in [
+            "claude-desktop", "gemini-cli", "opencode", "openclaw",
+            "hermes", "pi", "minimax-code", "antigravity",
+        ] {
+            assert!(listed.iter().any(|(agent, available)| agent.as_str() == id && !available), "{id}");
+        }
+
+        gateway.bindings.insert("pi".into(), AgentBinding { enabled: true, ..Default::default() });
+        assert!(super::listed_agents(&gateway, &env).iter().any(|(agent, available)| {
+            agent.as_str() == "pi" && *available
+        }));
+    }
 
     #[test]
     fn default_model_view_uses_the_extension_routing_snapshot() {

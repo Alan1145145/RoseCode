@@ -129,6 +129,73 @@ fn every_generic_agent_connects_and_restores_exactly() {
 }
 
 #[test]
+fn antigravity_config_routes_models_and_restores_previous_gateway() {
+    use codex_plus_core::gateway::gemini_inbound::{GeminiAction, parse_gemini_path};
+    use codex_plus_core::gateway::server::split_gateway_path;
+    use serde_json::json;
+
+    let fixture = fixture();
+    let ctx = &fixture.ctx;
+    let spec = agents::spec("antigravity").unwrap();
+    let agent = ToolId::parse(spec.id);
+    let path = (spec.config_path)(&ctx.agent_env);
+    let gemini_settings = fixture.home.join(".gemini/settings.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&gemini_settings, r#"{"model":{"name":"gemini-original"}}"#).unwrap();
+    let original = json!({
+        "gateway": {"enabled": true, "url": "https://previous.test", "customHeaders": {"x-previous": "fixture"}},
+        "models": {"defaultModelId": "previous", "list": [{"modelId": "previous"}]},
+        "plugins": {"example": true},
+    });
+    std::fs::write(&path, original.to_string()).unwrap();
+
+    let saved = enable_binding(ctx, &agent, binding()).unwrap();
+    let token = &saved.binding(&agent).unwrap().token;
+    let read = || agents::files::parse_jsonc(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut connected = read();
+    assert_eq!(connected["gateway"], json!({
+        "enabled": true,
+        "url": "http://127.0.0.1:57321/gw/antigravity",
+        "wireProtocol": "genai",
+        "apiKey": token,
+    }));
+    assert_eq!(connected["models"]["defaultModelId"], "deepseek-v4-pro");
+    assert_eq!(connected["models"]["list"][0]["modelId"], "deepseek-v4-pro");
+    assert_eq!(connected["models"]["list"][0]["maxTokens"], 128_000);
+    assert_eq!(connected["models"]["list"][0]["maxOutputTokens"], 32_000);
+    assert_eq!(connected["plugins"], original["plugins"]);
+    let (routed_agent, tail) =
+        split_gateway_path("/gw/antigravity/v1beta/models/relay%2Fdeepseek-v4-pro:streamGenerateContent?alt=sse").unwrap();
+    assert_eq!(routed_agent, agent);
+    assert_eq!(parse_gemini_path(&tail), Some(("relay/deepseek-v4-pro".into(), GeminiAction::StreamGenerate)));
+
+    connected["plugins"]["installed-while-connected"] = json!(true);
+    std::fs::write(&path, connected.to_string()).unwrap();
+    disable_binding(ctx, &BackendSettings::default(), &agent).unwrap();
+    let restored = read();
+    assert_eq!(restored["gateway"], original["gateway"]);
+    assert_eq!(restored["models"], original["models"]);
+    assert_eq!(restored["plugins"]["installed-while-connected"], true);
+    assert_eq!(std::fs::read_to_string(gemini_settings).unwrap(), r#"{"model":{"name":"gemini-original"}}"#);
+}
+
+#[test]
+fn antigravity_windows_detects_cli_outside_path_without_gemini_cli() {
+    let fixture = fixture();
+    let env = AgentEnv::at(&fixture.home).with_os(agents::Os::Windows);
+    let spec = agents::spec("antigravity").unwrap();
+    std::fs::create_dir_all(fixture.home.join(".gemini")).unwrap();
+    std::fs::write(fixture.home.join(".gemini/settings.json"), "{}").unwrap();
+    assert!(!agents::installed(spec, &env));
+
+    let bin = env.local_app_data().join("agy/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("agy.exe"), []).unwrap();
+    assert!(agents::installed(spec, &env));
+    assert!(!agents::installed(agents::spec("gemini-cli").unwrap(), &env));
+}
+
+#[test]
 fn opencode_keeps_user_edits_made_while_connected() {
     let fixture = fixture();
     let ctx = &fixture.ctx;

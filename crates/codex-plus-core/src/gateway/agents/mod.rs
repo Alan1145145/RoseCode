@@ -11,6 +11,7 @@
 //! 新增 Agent：在 `catalog_*.rs` 里写一条规格并登记到该文件的 `SPECS`；
 //! 写配置时供应商名统一用 [`PROVIDER_ID`]，地址用 [`Wiring`] 给的，不要硬编码端口。
 
+mod catalog_antigravity;
 pub mod catalog_apps;
 pub mod catalog_cli;
 pub mod catalog_core;
@@ -127,6 +128,7 @@ pub fn all() -> &'static [&'static AgentSpec] {
             .chain(catalog_cli::SPECS)
             .chain(catalog_tools::SPECS)
             .chain(catalog_apps::SPECS)
+            .chain([&catalog_antigravity::ANTIGRAVITY])
             .collect()
     })
 }
@@ -150,7 +152,8 @@ pub fn installed(spec: &AgentSpec, env: &AgentEnv) -> bool {
     if !(spec.detect)(env) {
         return false;
     }
-    if env.has_binary(spec.binary) {
+    // Antigravity 的共享配置目录和 CLI / 桌面版的数据目录是并列的，初装时共享目录可能还不存在。
+    if spec.id == catalog_antigravity::ANTIGRAVITY.id || env.has_binary(spec.binary) {
         return true;
     }
     let config = (spec.config_path)(env);

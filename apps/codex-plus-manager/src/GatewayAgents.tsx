@@ -105,7 +105,17 @@ export function AgentsView({
   const others = agents.filter((agent) => !agent.enabled);
   const [othersOpen, setOthersOpen] = useState<boolean | null>(null);
   const othersShown = othersOpen ?? true;
-  const row = (agent: GatewayAgentView) => (
+  const row = (agent: GatewayAgentView) => agent.available === false ? (
+    <div className="cx-row gw-agent-row">
+      <div className="cx-row-main">
+        <span className="cx-row-icon gw-agent-icon-box"><AgentIcon agent={agent.agent} className="gw-agent-icon" /></span>
+        <div className="cx-row-copy">
+          <strong className="cx-row-title">{agent.name}</strong>
+          <span className="cx-row-detail">{t("未检测到")}</span>
+        </div>
+      </div>
+    </div>
+  ) : (
     <AgentRow
       agent={agent}
       busy={busy}
@@ -330,7 +340,9 @@ function AgentRow({
     ? drift?.by ? tf("配置被 {0} 改了", [drift.by]) : t("当前文件与接入配置不一致")
     : connected && isClaude
     ? "opus · sonnet · haiku"
-    : "";
+    : agent.agent === "antigravity" && !connected
+      ? t(agent.hint ?? "")
+      : "";
 
   return (
     <div className="gw-agent" data-expanded={expanded}>

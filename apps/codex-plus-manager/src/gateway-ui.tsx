@@ -95,6 +95,7 @@ const AGENT_BRANDS: Record<string, string> = {
   openclaw: "openclaw-color",
   "claude-desktop": "claude-color",
   "gemini-cli": "geminicli-color",
+  antigravity: "antigravity-color",
   zed: "zed",
   vscodium: "vscodium",
   "jetbrains-air": "jetbrains",
