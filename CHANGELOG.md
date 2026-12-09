@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.0.5 - 2026-12-10
+
+- 「Agent 接入」现列出 Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code 和 Antigravity。未检测到客户端时也会显示入口和状态。
+- 新增 Antigravity 网关接入。支持 Enterprise Gateway 的 Antigravity 可以使用 RoseCode 供应商池和默认模型，断开时恢复此前的网关配置。
+- Antigravity 新增「启动中文界面」。首次使用时从 Antigravity-Hans 原项目下载并校验 v0.5.7。
+
 ## 1.0.4 - 2026-12-09
 
 - 修复 Codex Desktop 26.1201 中启用增强后消息可能无法发送的问题。
