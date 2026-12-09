@@ -72,6 +72,49 @@ fn read(path: &std::path::Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+#[test]
+fn codex_direct_selection_survives_a_stale_enabled_gateway_binding() {
+    let mut fixture = fixture(57447);
+    let ctx = &mut fixture.ctx;
+    seed_codex_direct(ctx);
+    let config = ctx.codex_home.join("config.toml");
+    let direct = read(&config);
+    enable_binding(ctx, &ToolId::Codex, binding()).unwrap();
+
+    // 模拟旧版本只切了供应商和实时配置，却把网关开关留在 enabled。
+    let mut settings = ctx.settings.load().unwrap();
+    settings.active_relay_id = "direct".into();
+    ctx.settings.save(&settings).unwrap();
+    std::fs::write(&config, &direct).unwrap();
+
+    assert_eq!(refresh_enabled(ctx).unwrap(), 0);
+    ctx.port += 1;
+    assert_eq!(reapply_if_port_changed(ctx).unwrap(), 0);
+    assert!(!binding_enabled(ctx, &ToolId::Codex));
+    // 另一条启动入口同样要丢弃残留的开启状态。
+    ctx.gateway.update(|gateway| {
+        gateway.bindings.get_mut("codex").unwrap().enabled = true;
+        Ok(())
+    }).unwrap();
+    assert_eq!(reapply_enabled(ctx).unwrap(), 0);
+    assert_eq!(read(&config), direct);
+    assert!(!binding_enabled(ctx, &ToolId::Codex));
+}
+
+#[test]
+fn codex_can_resume_after_a_real_exit_restore() {
+    let fixture = fixture(57449);
+    let ctx = &fixture.ctx;
+    seed_codex_direct(ctx);
+    enable_binding(ctx, &ToolId::Codex, binding()).unwrap();
+    let settings = ctx.settings.load().unwrap();
+    restore_all_for_exit(ctx, &settings, true).unwrap();
+    assert_eq!(ctx.settings.load().unwrap().active_relay_id, "direct");
+    assert_eq!(refresh_enabled(ctx).unwrap(), 0, "启动回接前不得由供应商池刷新接回");
+    assert_eq!(reapply_enabled(ctx).unwrap(), 1);
+    assert!(read(&ctx.codex_home.join("config.toml")).contains("/gw/codex"));
+}
+
 /// 用户手写的 Grok 配置：有自己的地址、Key、默认模型和界面设置。
 const GROK_HAND_WRITTEN: &str = r#"# 自己写的 Grok 配置
 [ui]

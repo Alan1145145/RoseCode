@@ -586,6 +586,20 @@ test("启动模式下拉独立保存 3p 与完整功能配置，两条原版启�
   assert.equal(screen.calls.some((call) => call.command.startsWith("claude_localization")), false);
 });
 
+test("尚未检测到 Claude 时仍可选择 3p，启动按钮等待安装检测成功", async () => {
+  const status = { ...localReady, supported: false, config: { ...localReady.config, enabled: true } };
+  const screen = harness(undefined, {}, { localMemo: { status, autoDetected: true }, openAdvanced: false });
+  screen.render();
+  const selector = findElements(screen.render(), "AppSelect").find((item) => item.props.ariaLabel === "启动模式")!;
+  assert.equal(selector.props.disabled, false);
+  assert.equal(screen.topbar()!.props.disabled, true);
+  selector.props.onChange("3p");
+  assert.equal(screen.calls[0].command, "claude_local_configure");
+  assert.equal((screen.calls[0].args[0] as { config: { enabled: boolean } }).config.enabled, false);
+  screen.calls[0].resolve({ ...status, config: { ...status.config, enabled: false } });
+  await tick();
+});
+
 test("原版启动与模式保存失败保留配置，不自动回退增强副本", async () => {
   const memo: Memo = { status: localReady, autoDetected: true };
   const screen = harness(undefined, {}, { localMemo: memo, openAdvanced: false });

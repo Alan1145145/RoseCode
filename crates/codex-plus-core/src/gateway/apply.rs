@@ -1699,7 +1699,9 @@ fn enable_binding_locked(
         selected_model
     };
     route::check_selected_default(&gateway_with_extensions, &binding, &model_to_check)?;
-    binding.restore = match previous.filter(|previous| previous.enabled) {
+    binding.restore = match previous.filter(|previous| {
+        previous.enabled && (*agent != ToolId::Codex || recorded_on_gateway(ctx, agent))
+    }) {
         Some(previous) => previous.restore,
         None => {
             let mut restore = crate::gateway::store::GatewayRestoreState::default();
@@ -2457,6 +2459,12 @@ fn sync_codex_wsl_endpoint_locked(ctx: &ApplyContext) -> anyhow::Result<bool> {
 pub fn reapply_if_port_changed(ctx: &ApplyContext) -> anyhow::Result<usize> {
     let _guard = AGENT_CONFIG_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let gateway = ctx.gateway.load()?;
+    if !gateway.restored_at_exit
+        && gateway.binding(&ToolId::Codex).is_some_and(|binding| binding.enabled)
+        && ctx.settings.load().is_ok_and(|settings| settings.active_relay_id != CODEX_GATEWAY_RELAY_ID)
+    {
+        clear_stale_codex_binding(ctx)?;
+    }
     let mut changed = 0;
     let mut first_error = None;
     let agents = gateway
@@ -2467,7 +2475,9 @@ pub fn reapply_if_port_changed(ctx: &ApplyContext) -> anyhow::Result<usize> {
         .collect::<Vec<_>>();
     for agent in agents {
         // 已被别的工具接管的不改回来（漂移检查只看是不是网关地址，不看端口，换端口不算接管）。
-        if taken_over(ctx, &agent).is_some() {
+        if (agent == ToolId::Codex && !recorded_on_gateway(ctx, &agent))
+            || taken_over(ctx, &agent).is_some()
+        {
             continue;
         }
         let Some(binding) = gateway.bindings.get(agent.as_str()) else {
@@ -2519,6 +2529,13 @@ pub fn restore_all_for_exit(
             continue;
         }
         let tool = ToolId::parse(agent);
+        if tool == ToolId::Codex && !recorded_on_gateway(ctx, &tool) {
+            // 退出流程可能执行两次；只有本次接管过的 Codex 才能生成恢复标记。
+            if !gateway.restored_at_exit || binding.restore.restored_endpoint.is_none() {
+                outcomes.push((agent.clone(), tool, RestoreOutcome::TakenOver));
+            }
+            continue;
+        }
         match restore_agent(ctx, settings, &tool, binding) {
             Ok(outcome) => outcomes.push((agent.clone(), tool, outcome)),
             Err(error) => {
@@ -2536,7 +2553,12 @@ pub fn restore_all_for_exit(
                 match outcome {
                     // 记下还原后连的地址：下次启动前用户又改了的话就不再接回。
                     RestoreOutcome::Restored => {
-                        binding.restore.restored_endpoint = live_endpoint(ctx, tool);
+                        if *tool == ToolId::Codex {
+                            binding.restore.restored_endpoint = Some(drift::live_codex_endpoint(&ctx.codex_home));
+                            binding.restore.codex_previous_relay_id = codex_active_relay_id(ctx)?;
+                        } else {
+                            binding.restore.restored_endpoint = live_endpoint(ctx, tool);
+                        }
                         latest.restored_at_exit = true;
                     }
                     // 已被别的工具接管：等于用户自己断开了，绑定关掉，下次启动不再接回。
@@ -2568,7 +2590,9 @@ pub fn refresh_enabled(ctx: &ApplyContext) -> anyhow::Result<usize> {
             continue;
         }
         let agent = ToolId::parse(agent);
-        if taken_over(ctx, &agent).is_some() {
+        if (agent == ToolId::Codex && !recorded_on_gateway(ctx, &agent))
+            || taken_over(ctx, &agent).is_some()
+        {
             continue;
         }
         match write_agent_config(ctx, &agent, binding) {
@@ -2624,6 +2648,19 @@ fn reapply_binding(
     binding: &AgentBinding,
     restored_at_exit: bool,
 ) -> anyhow::Result<bool> {
+    if *agent == ToolId::Codex {
+        let current = ctx.settings.load()?.active_relay_id;
+        if current != CODEX_GATEWAY_RELAY_ID
+            && !(restored_at_exit
+                && binding.restore.restored_endpoint.as_ref().is_some_and(|endpoint| {
+                    same_endpoint(endpoint, &drift::live_codex_endpoint(&ctx.codex_home))
+                })
+                && current == binding.restore.codex_previous_relay_id)
+        {
+            clear_stale_codex_binding(ctx)?;
+            return Ok(false);
+        }
+    }
     // 退出 / 更新前还原过，之后用户又把 Agent 指向了别处：等于用户自己断开了，绑定关掉。
     if restored_at_exit
         && let Some(expected) = &binding.restore.restored_endpoint
@@ -2673,6 +2710,17 @@ fn reapply_binding(
         Ok(())
     })?;
     Ok(true)
+}
+
+fn clear_stale_codex_binding(ctx: &ApplyContext) -> anyhow::Result<()> {
+    ctx.gateway.update(|gateway| {
+        if let Some(binding) = gateway.bindings.get_mut(ToolId::Codex.as_str()) {
+            binding.enabled = false;
+            binding.restore = Default::default();
+        }
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// 把一个 Claude 供应商复制成网关供应商（Anthropic 协议）。只读 Claude 的数据，不改它。

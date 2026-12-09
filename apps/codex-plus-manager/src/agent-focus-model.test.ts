@@ -4,6 +4,7 @@ import {
   AGENT_FOCUS_VERSION,
   agentVisible,
   commitAgentFocusSelection,
+  enhancementAgentVisible,
   parseAgentFocus,
   providersHidden,
   serializeAgentFocus,
@@ -46,6 +47,12 @@ test("只管理 Codex 是单 Agent 模式", () => {
   assert.equal(singleAgent("codex"), "codex");
   assert.equal(singleAgent("all"), null);
   assert.equal(singleAgent(null), null);
+});
+
+test("只管理 Codex 时仍可打开 Claude Desktop 增强，网关列表仍只显示 Codex", () => {
+  assert.equal(enhancementAgentVisible("codex", "claude"), true);
+  assert.equal(enhancementAgentVisible("codex", "grok"), false);
+  assert.equal(agentVisible("codex", "claude"), false);
 });
 
 test("按模式过滤列表；全部功能原样返回", () => {

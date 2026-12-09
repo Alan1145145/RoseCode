@@ -376,6 +376,39 @@ pub fn ensure_active_protocol_proxy_config_in_home(
     } else {
         active_or_default_provider_id(&doc)
     };
+    let gateway_profile = settings.active_relay_id == crate::gateway::apply::CODEX_GATEWAY_RELAY_ID;
+
+    // 旧版本保存过代理地址。当前供应商已改为原生 Responses 时，只修复受管地址，
+    // 并保留实时文件中的模型、MCP 和用户自己选择的 endpoint。
+    if !gateway_profile && !transport_uses_proxy && !openai_identity_uses_proxy {
+        if profile.relay_mode != RelayMode::Official
+            && session_provider_id != "openai"
+            && parse_toml_document(&profile.config_contents)
+                .is_ok_and(|saved| transport_provider_id == active_or_default_provider_id(&saved))
+            && recognized_managed_proxy_endpoint(&profile, &existing)
+        {
+            let upstream = relay_profile_base_url(&profile);
+            if valid_relay_endpoint(&upstream)
+                && !crate::protocol_proxy::is_managed_protocol_proxy_base_url(&upstream)
+                && let Some(provider) = doc
+                    .get_mut("model_providers")
+                    .and_then(Item::as_table_like_mut)
+                    .and_then(|providers| providers.get_mut(&transport_provider_id))
+                    .and_then(Item::as_table_like_mut)
+            {
+                provider.insert("base_url", toml_edit::value(upstream));
+                changed = true;
+            }
+        }
+        let had_override = doc.contains_key(OPENAI_BASE_URL_KEY);
+        update_remote_control_openai_base_url_with_known(
+            &mut doc,
+            false,
+            managed.clone(),
+            &known_managed,
+        );
+        changed |= had_override && !doc.contains_key(OPENAI_BASE_URL_KEY);
+    }
 
     // Existing configs can retain the built-in OpenAI display name after an
     // upgrade. Codex uses that name to enable remote compaction v2, which
@@ -442,7 +475,7 @@ pub fn ensure_active_protocol_proxy_config_in_home(
         changed |= before != after;
     }
 
-    if settings.active_relay_id != crate::gateway::apply::CODEX_GATEWAY_RELAY_ID {
+    if !gateway_profile {
         changed |= sync_managed_session_provider(&mut doc, false);
     }
 
@@ -7687,6 +7720,11 @@ requires_openai_auth = false
         assert_eq!(relay_profile_base_url(&profile), "https://upstream.example/v1");
         assert!(profile.config_contents.contains("base_url = \"https://upstream.example/v1\""));
         assert!(!settings.active_relay_transport_uses_protocol_proxy());
+        // 旧版本只更新了供应商快照，启动时也要把仍指向本地代理的实时文件切回。
+        assert!(ensure_active_protocol_proxy_config_in_home(home.path(), &settings).unwrap());
+        let live = std::fs::read_to_string(home.path().join("config.toml")).unwrap();
+        assert!(live.contains("base_url = \"https://upstream.example/v1\""));
+        assert!(!live_config_uses_managed_protocol_proxy_in_home(home.path()));
 
         // 同一个 sidecar 配置不能接管纯官方 OAuth。
         crate::relay_proxy::set_proxy_for_profile(&profile.id, "http://127.0.0.1:17890").unwrap();

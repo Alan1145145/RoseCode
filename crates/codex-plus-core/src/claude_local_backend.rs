@@ -449,10 +449,10 @@ const CONFIG_LIBRARY_BACKUP: &str = "configLibrary.codex-plus-backup";
 
 /// Claude Desktop 的一组 profile 目录：data 放 1p 的 userData（claude_desktop_config.json、Cache、claude-code-sessions），
 /// mode 是写 deploymentMode 的 Claude 目录，three_p 是 3p 模式的 userData。macOS 上 data 与 mode 相同。
-struct ProfileSet {
-    data: PathBuf,
-    mode: PathBuf,
-    three_p: PathBuf,
+pub(crate) struct ProfileSet {
+    pub(crate) data: PathBuf,
+    pub(crate) mode: PathBuf,
+    pub(crate) three_p: PathBuf,
 }
 
 fn profile_sets() -> Vec<ProfileSet> {
@@ -472,7 +472,7 @@ fn profile_sets() -> Vec<ProfileSet> {
 /// 之后 `%LOCALAPPDATA%\Packages` 里每个 `Claude_*` / `AnthropicPBC.Claude_*` 包
 /// （大小写不敏感、排序后）各一组 MSIX 虚拟化目录。APPDATA/LOCALAPPDATA 缺失时
 /// 回退 `home\AppData\Roaming|Local`。返回的第一组是主集合。
-fn profile_sets_for(
+pub(crate) fn profile_sets_for(
     windows: bool,
     home: &Path,
     roaming: Option<&Path>,

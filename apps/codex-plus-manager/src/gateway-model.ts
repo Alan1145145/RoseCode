@@ -282,6 +282,7 @@ export type AgentActivityView = {
 };
 
 export type GatewayPayload = {
+  codexLocalProxy?: boolean;
   gateway: GatewaySettings;
   port: number;
   helperRunning: boolean;

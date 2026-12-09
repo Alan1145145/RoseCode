@@ -71,6 +71,11 @@ export function agentVisible(focus: AgentFocus, agent: string): boolean {
   return true;
 }
 
+/** Desktop 增强工作区独立于 Claude Code 的网关接入。 */
+export function enhancementAgentVisible(focus: AgentFocus, agent: string): boolean {
+  return agent === "claude" || agentVisible(focus, agent);
+}
+
 /** 只用增强功能：供应商、网关、用量相关的界面都不显示。 */
 export function providersHidden(focus: AgentFocus): boolean {
   return focus === "enhance";

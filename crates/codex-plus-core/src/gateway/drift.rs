@@ -57,19 +57,7 @@ fn codex(home: &Path, port: u16) -> Option<Drift> {
         .get("model_provider")
         .and_then(toml_edit::Item::as_str)
         .unwrap_or("openai");
-    let endpoint = if provider == "openai" {
-        doc.get("openai_base_url")
-            .and_then(toml_edit::Item::as_str)
-            .unwrap_or_default()
-    } else {
-        doc.get("model_providers")
-            .and_then(|providers| providers.get(provider))
-            .and_then(|table| table.get("base_url"))
-            .and_then(toml_edit::Item::as_str)
-            .unwrap_or_default()
-    }
-    .trim()
-    .to_string();
+    let endpoint = codex_endpoint(&doc, provider);
     // 官方身份：openai_base_url 指向本地代理，由它转给网关；自定义供应商：直接指向网关。
     let ours = endpoint.contains("/gw/codex")
         || (provider == "openai"
@@ -85,6 +73,35 @@ fn codex(home: &Path, port: u16) -> Option<Drift> {
         .and_then(toml_edit::Item::as_str)
         .unwrap_or_default();
     drift(endpoint, catalog)
+}
+
+pub(super) fn live_codex_endpoint(home: &Path) -> String {
+    let Some(doc) = std::fs::read_to_string(home.join("config.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+    else {
+        return String::new();
+    };
+    let provider = doc
+        .get("model_provider")
+        .and_then(toml_edit::Item::as_str)
+        .unwrap_or("openai");
+    codex_endpoint(&doc, provider)
+}
+
+fn codex_endpoint(doc: &toml_edit::DocumentMut, provider: &str) -> String {
+    let endpoint = if provider == "openai" {
+        doc.get("openai_base_url")
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or_default()
+    } else {
+        doc.get("model_providers")
+            .and_then(|providers| providers.get(provider))
+            .and_then(|table| table.get("base_url"))
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or_default()
+    };
+    endpoint.trim().to_string()
 }
 
 fn claude(claude_home: &Path) -> Option<Drift> {

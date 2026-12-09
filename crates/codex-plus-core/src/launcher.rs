@@ -1050,6 +1050,10 @@ where
             // 再写 config.toml，保证 base_url、helper 与路由使用同一个端口（#1163）。
             helper_port = hooks.select_protocol_proxy_port();
             hooks.ensure_active_protocol_proxy_config(&settings).await?;
+        } else if settings.relay_profiles_enabled
+            && crate::relay_config::live_config_uses_managed_protocol_proxy_in_home(&home)
+        {
+            hooks.ensure_active_protocol_proxy_config(&settings).await?;
         }
         if settings.enhancements_enabled || protocol_proxy_enabled {
             // macOS 重启时旧 launcher 的 socket 释放可能稍晚于进程退出。

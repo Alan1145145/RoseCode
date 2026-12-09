@@ -229,7 +229,7 @@ test("请求日志按 Agent 筛选；网关记录带 agent 字段，没有的算
   assert.match(functionSource("requestLogAgent"), /return entry\.agent \|\| "codex";/);
 });
 
-test("「Codex 连接」页顶部是连接方式（经网关 / 直连）：没接入时建议改用新版网关，接入后显示状态并能断开还原", () => {
+test("「Codex 连接」页区分网关、本地协议代理与直连，接入后能断开还原", () => {
   const app = functionSource("App");
   assert.match(app, /<LegacyRelayGatewayHint[\s\S]*onOpenGateway=\{\(\) => void navigate\("gatewayProviders"\)\}/);
   // 连接方式作为 connection 传进 RelayScreen，只在列表视图显示；旧版代理设置作为 advanced 收进同一页底部。
@@ -242,10 +242,10 @@ test("「Codex 连接」页顶部是连接方式（经网关 / 直连）：没�
   assert.match(app, /invoke<GatewayResult>\("disable_gateway_binding", \{ agent: "codex", previewToken \}\)/);
   assert.doesNotMatch(app, /"disable_gateway_binding", \{ agent: "codex" \}/);
   const hint = functionSource("LegacyRelayGatewayHint");
-  assert.match(hint, /t\("建议改用新版网关"\)/);
+  assert.match(hint, /localProxy: result\.codexLocalProxy/);
   assert.match(hint, /form\.activeRelayId === CODEX_GATEWAY_RELAY_ID/);
   assert.match(hint, /t\("Codex 当前经 RoseCode 网关（新版）"\)/);
-  assert.match(hint, /t\("Codex 已从网关切回直连"\)/);
+  assert.match(hint, /localProxy\s*\? t\("经 RoseCode 本地代理"\)/);
   // 一行：标题写现在怎么连（经 RoseCode 网关 / 直连 · 供应商名），右侧切换 + 三点菜单；断开并还原在菜单里。
   assert.match(hint, /\? t\("经 RoseCode 网关"\)/);
   assert.match(hint, /tf\("直连 · \{0\}", \[direct\.name \|\| t\("未命名供应商"\)\]\)/);

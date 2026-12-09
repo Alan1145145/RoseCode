@@ -151,7 +151,7 @@ import { ExtensionManagerPanel } from "./ExtensionManagerPanel";
 import { AppDialogHost, appAlert, appConfirm, appPrompt } from "./app-dialog";
 import { GatewayPage, type GatewayTab } from "./GatewayPage";
 import { AgentGlyph, HubOverview, useGatewayPayload } from "./HubOverview";
-import { publishGatewayPayload } from "./gateway-store";
+import { publishGatewayPayload, subscribeGatewayPayload } from "./gateway-store";
 import { diagnosticFacts, filterLogEntries, formatLogTime, parseLogText } from "./log-view-model";
 import { CommandPalette, type PaletteCommand } from "./CommandPalette";
 import { WorkspaceBar } from "./rosecode/WorkspaceBar";
@@ -172,7 +172,7 @@ import { OnboardingSetup } from "./OnboardingSetup";
 import { hasCodexEnhancements, SETUP_STORAGE_KEY, serializeSetupState, shouldShowSetup } from "./onboarding-setup-model";
 import { AgentFocusDialog } from "./AgentFocusDialog";
 import { AgentDisconnectDialog } from "./AgentDisconnectDialog";
-import { agentVisible, commitAgentFocusSelection, providersHidden, singleAgent, type AgentFocus, type FocusMode } from "./agent-focus-model";
+import { agentVisible, commitAgentFocusSelection, enhancementAgentVisible, providersHidden, singleAgent, type AgentFocus, type FocusMode } from "./agent-focus-model";
 import { backupAgentFocus, needAgentFocusPrompt, resolveAgentFocusPrompt, restoreAgentFocusFromSettings, saveAgentFocus, useAgentFocus } from "./agent-focus-store";
 import { AgentDashboard, type DashboardAgent, type DashboardStat, type DashboardStatus } from "./AgentDashboard";
 import { TOUR_STORAGE_KEY, TOUR_VERSION } from "./onboarding-model";
@@ -1543,7 +1543,7 @@ const routeVisible = (focus: AgentFocus, routeId: Route) =>
 const visibleRoutes = (focus: AgentFocus, list: Route[]) => list.filter((routeId) => routeVisible(focus, routeId));
 /** 设置页里「使用模式」一行的说明。 */
 function agentFocusDescription(focus: AgentFocus): string {
-  if (focus === "codex") return t("只管理 Codex：隐藏其他 Agent 的界面，已有网关连接保持不变。");
+  if (focus === "codex") return t("只管理 Codex 的供应商，保留 Claude Desktop 增强入口。");
   if (focus === "enhance") return t("只用增强功能：隐藏供应商、网关和用量，关闭旧版供应商配置切换。已有网关连接仍会运行并管理对应配置。");
   return t("全部功能：同时管理 Codex、Claude Code、Grok 等多个 Agent。只用 Codex 或只用增强功能的话，可以切换模式隐藏用不到的内容。");
 }
@@ -5095,13 +5095,13 @@ export function App() {
   const onCodexPage = (routeTool(route) === "codex" && (route !== "userScripts" || extensionHost === "codex")) || (route === "overview" && activeTool === "codex");
   const activeToolName = toolEntries.find((entry) => entry.id === activeTool)?.name ?? t("当前 Agent");
   // 没勾选的 Agent 不进侧栏和命令面板；只影响显示，它的配置和网关接入照旧。
-  const shownTools = toolEntries.filter((entry) => agentVisible(agentFocus, entry.id));
+  const shownTools = toolEntries.filter((entry) => enhancementAgentVisible(agentFocus, entry.id));
   const soloAgent = singleAgent(agentFocus);
   const shownSessionTab: SessionTab = soloAgent === "codex" ? "codex" : sessionTab;
   // 侧栏聚焦的 Agent 被隐藏了：换到第一个还显示的 Agent，免得停在一个看不见的 Agent 的页面上。
   const fallbackTool = shownTools.find((entry) => entry.switchable)?.id;
   useEffect(() => {
-    if (agentFocus && fallbackTool && !agentVisible(agentFocus, activeTool)) void switchTool(fallbackTool);
+    if (agentFocus && fallbackTool && !enhancementAgentVisible(agentFocus, activeTool)) void switchTool(fallbackTool);
     // switchTool 每次渲染都是新函数，只在选择或聚焦变化时检查。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentFocus, activeTool, fallbackTool]);
@@ -5254,6 +5254,7 @@ export function App() {
           onApply={async (previewToken) => {
             try {
               const result = await invoke<GatewayResult>("disable_gateway_binding", { agent: "codex", previewToken });
+              publishGatewayPayload(result);
               await showNotice(result.status === "ok" ? t("已断开网关") : t("断开失败"), result.message, result.status === "ok" ? "ok" : "failed");
               await refreshSettings(true);
               return result.status === "ok";
@@ -7676,24 +7677,30 @@ function LegacyRelayGatewayHint({
 }) {
   const managed = form.relayProfiles.find((profile) => profile.id === CODEX_GATEWAY_RELAY_ID);
   const onGateway = form.activeRelayId === CODEX_GATEWAY_RELAY_ID;
-  // 网关里有没有开着的 Codex 接入记录；读不出 gateway.json 也算没有。
-  const [bound, setBound] = useState<boolean | null>(null);
+  const [access, setAccess] = useState<{ bound: boolean; localProxy?: boolean } | null>(null);
   useEffect(() => {
-    if (!onGateway) return;
     let cancelled = false;
+    let updated = false;
+    const accept = (result: Partial<GatewayPayload>) => setAccess({
+      bound: result.gateway?.bindings?.codex?.enabled === true,
+      localProxy: result.codexLocalProxy,
+    });
+    const unsubscribe = subscribeGatewayPayload((payload) => {
+      updated = true;
+      accept(payload);
+    });
     invoke<GatewayResult>("load_gateway")
       .then((result) => {
-        if (!cancelled) setBound(result.status === "ok" && result.gateway?.bindings?.codex?.enabled === true);
+        if (!cancelled && !updated) accept(result);
       })
       .catch(() => {
-        if (!cancelled) setBound(false);
+        if (!cancelled && !updated) accept({});
       });
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; unsubscribe(); };
   }, [onGateway, form.relayProfiles]);
-  const orphan = onGateway && (!managed || bound === false);
+  const orphan = onGateway && (!managed || access?.bound === false);
   const viaGateway = onGateway && !orphan;
+  const localProxy = !onGateway && access?.localProxy === true;
   const direct = form.relayProfiles.find((profile) => profile.id === form.activeRelayId && profile.id !== CODEX_GATEWAY_RELAY_ID);
   const count = codexGatewayModelCount(managed);
   // 状态标题：屏幕阅读器和悬停提示都读这一句。
@@ -7701,9 +7708,7 @@ function LegacyRelayGatewayHint({
     ? t("Codex 还指向网关托管的供应商")
     : viaGateway
       ? t("Codex 当前经 RoseCode 网关（新版）")
-      : managed
-        ? t("Codex 已从网关切回直连")
-        : t("建议改用新版网关");
+      : undefined;
   const connect = onConnect ?? onManageAgents;
   // 两段式切换：经网关 ⇄ 直连。切到网关是一步；切回直连先预览要还原哪些文件，再确认。
   const modeSwitch = orphan ? null : (
@@ -7726,11 +7731,11 @@ function LegacyRelayGatewayHint({
         disabled={!onGateway}
         onClick={onDisconnect}
         role="radio"
-        title={t("断开网关，还原接入前的直连配置；会先列出要还原的文件，确认后才改")}
+        title={t("断开网关并还原接入前的供应商配置")}
         type="button"
       >
         <Cable />
-        {t("直连")}
+        {onGateway ? t("断开网关") : localProxy ? t("本地代理") : access?.localProxy === false ? t("直连") : t("供应商")}
       </button>
     </div>
   );
@@ -7740,16 +7745,22 @@ function LegacyRelayGatewayHint({
     ? t("Codex 还指向网关托管的供应商")
     : viaGateway
       ? t("经 RoseCode 网关")
-      : direct
-        ? tf("直连 · {0}", [direct.name || t("未命名供应商")])
-        : t("直连");
+      : localProxy
+        ? t("经 RoseCode 本地代理")
+        : access?.localProxy === false && direct
+          ? tf("直连 · {0}", [direct.name || t("未命名供应商")])
+          : direct?.name || t("供应商");
   const detail = orphan
     ? t("网关里没有 Codex 的接入记录（可能降级后又升级过，或网关状态文件损坏），请求可能连不上。点「切回直连」切回接入前或列表里第一个直连供应商。")
     : viaGateway
       ? count
         ? tf("用供应商池里的 {0} 个模型：多 Key 轮换、按模型路由、出错自动换下一家", [count])
         : t("用供应商池里的模型：多 Key 轮换、按模型路由、出错自动换下一家")
-      : t("Codex 直接请求这个供应商，不经网关；切到「经网关」后所有 Agent 共用供应商池");
+      : localProxy
+        ? t("当前配置指向 RoseCode 本地代理。选择原生 Responses 供应商并关闭供应商的本地兼容选项即可直连。")
+        : access?.localProxy === false
+          ? t("Codex 直接请求当前供应商")
+          : undefined;
   return (
     <CxCard className="cx-codex-connection">
       <CxRow
@@ -16870,7 +16881,7 @@ function ClaudeLocalizationScreen(
           <CxRow detail={t("从这里启动后生效；已打开的 Claude 需完全退出重开。")} title={t("启动模式")}>
             <AppSelect
               ariaLabel={t("启动模式")}
-              disabled={localDisabled || !local?.supported}
+              disabled={localDisabled || !local}
               onChange={(next) => {
                 if (local) void configureLocal({ ...local.config, enabled: next === "full" });
               }}

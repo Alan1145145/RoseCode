@@ -201,15 +201,12 @@ fn replace_ours(
 /// 最后一段是 "cdxpls" 的十六进制。
 const DESKTOP_PROFILE_ID: &str = "00000000-0000-4000-8000-636478706c73";
 
-/// Claude Desktop 的一组目录：`Claude`（放 `deploymentMode`）与 `Claude-3p`（第三方网关模式的全部数据）。
-struct DesktopDirs {
-    mode: PathBuf,
-    three_p: PathBuf,
-}
+use crate::claude_local_backend::{ProfileSet, profile_sets_for};
 
-impl DesktopDirs {
+impl ProfileSet {
     fn under(base: PathBuf) -> Self {
         Self {
+            data: base.join("Claude"),
             mode: base.join("Claude"),
             three_p: base.join("Claude-3p"),
         }
@@ -224,37 +221,12 @@ impl DesktopDirs {
     }
 }
 
-/// Windows 上 MSIX 安装的 Desktop：数据在 `%LOCALAPPDATA%\Packages\Claude_<发布者>\LocalCache`
-/// （商店版是 `AnthropicPBC.Claude_<发布者>`）。
-fn desktop_package(local: &Path) -> Option<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(local.join("Packages"))
-        .ok()?
-        .flatten()
-        .filter(|entry| {
-            let name = entry.file_name().to_string_lossy().to_string();
-            (name.starts_with("Claude_") || name.starts_with("AnthropicPBC.Claude_"))
-                && entry.path().is_dir()
-        })
-        .map(|entry| entry.path().join("LocalCache"))
-        .collect();
-    found.sort();
-    found.into_iter().next()
-}
-
-/// Desktop 读的目录：macOS `~/Library/Application Support`，Windows `%LOCALAPPDATA%`
-/// （MSIX 安装的再加上包里的一份，新旧版本读的位置不同，两份都写），Linux XDG 配置目录。
-fn desktop_sets(env: &AgentEnv) -> Vec<DesktopDirs> {
-    match env.os {
-        Os::Mac => vec![DesktopDirs::under(env.app_config())],
-        Os::Windows => {
-            let local = env.local_app_data();
-            let mut sets = vec![DesktopDirs::under(local.clone())];
-            if let Some(package) = desktop_package(&local) {
-                sets.push(DesktopDirs::under(package.join("Local")));
-            }
-            sets
-        }
-        Os::Linux => vec![DesktopDirs::under(env.xdg_config())],
+/// 3p 与完整功能模式共用 Windows 配置目录规则。
+fn desktop_sets(env: &AgentEnv) -> Vec<ProfileSet> {
+    if env.os == Os::Windows {
+        profile_sets_for(true, &env.home, Some(&env.app_config()), Some(&env.local_app_data()))
+    } else {
+        vec![ProfileSet::under(env.app_config())]
     }
 }
 
@@ -269,7 +241,7 @@ fn desktop_path(env: &AgentEnv) -> PathBuf {
 fn desktop_detect(env: &AgentEnv) -> bool {
     if desktop_sets(env)
         .iter()
-        .any(|dirs| dirs.mode.is_dir() || dirs.three_p.is_dir())
+        .any(|dirs| dirs.data.is_dir() || dirs.mode.is_dir() || dirs.three_p.is_dir())
     {
         return true;
     }
@@ -284,7 +256,7 @@ fn desktop_detect(env: &AgentEnv) -> bool {
     mac_app(env, &["Claude.app"])
 }
 
-fn desktop_write_set(dirs: &DesktopDirs, wiring: &Wiring, set: &mut FileSet) -> anyhow::Result<()> {
+fn desktop_write_set(dirs: &ProfileSet, wiring: &Wiring, set: &mut FileSet) -> anyhow::Result<()> {
     // 网关档案：第三方网关模式下 Code 与 Cowork 都走它，不需要 Anthropic 登录。
     let profile = set.json(&dirs.profile())?;
     profile.insert("inferenceProvider".into(), json!("gateway"));
@@ -314,14 +286,17 @@ fn desktop_write_set(dirs: &DesktopDirs, wiring: &Wiring, set: &mut FileSet) -> 
     }
     meta.insert("appliedId".into(), json!(DESKTOP_PROFILE_ID));
 
-    // 两边的 claude_desktop_config.json 都切到 3p 模式。
-    let mode_config = set.json(&dirs.mode.join("claude_desktop_config.json"))?;
-    mode_config.insert("deploymentMode".into(), json!("3p"));
-    let own_servers = mode_config
-        .get("mcpServers")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
+    // Windows 有 Roaming 与 Local 两个 1p 配置入口，完全切换后两边都应读到 3p。
+    let mut own_servers = Map::new();
+    for dir in [&dirs.mode, &dirs.data] {
+        let config = set.json(&dir.join("claude_desktop_config.json"))?;
+        config.insert("deploymentMode".into(), json!("3p"));
+        if let Some(servers) = config.get("mcpServers").and_then(Value::as_object) {
+            for (name, server) in servers {
+                own_servers.entry(name.clone()).or_insert_with(|| server.clone());
+            }
+        }
+    }
     let three_p_config = set.json(&dirs.three_p.join("claude_desktop_config.json"))?;
     three_p_config.insert("deploymentMode".into(), json!("3p"));
     // 3p 模式下 Desktop 只读 Claude-3p 里的 MCP 服务器：把原来配的、这边还没有的带过去。
@@ -1805,6 +1780,34 @@ mod tests {
         let three_p = json_of(&files[&base.join("Claude-3p/claude_desktop_config.json")]);
         assert_eq!(three_p["deploymentMode"], "3p");
         assert_eq!(three_p["mcpServers"]["fs"]["command"], "npx");
+    }
+
+    #[test]
+    fn claude_desktop_3p_writes_roaming_and_each_windows_package() {
+        let temp = tempfile::tempdir().unwrap();
+        let env = AgentEnv::at(temp.path()).with_os(Os::Windows);
+        let packages = env.local_app_data().join("Packages");
+        for package in ["Claude_fixture", "AnthropicPBC.Claude_fixture"] {
+            std::fs::create_dir_all(packages.join(package)).unwrap();
+        }
+        let sets = desktop_sets(&env);
+        assert_eq!(sets.len(), 3);
+        for dirs in &sets {
+            write_file(
+                &dirs.data.join("claude_desktop_config.json"),
+                r#"{"deploymentMode":"1p","mcpServers":{"workspace":{"command":"fixture"}}}"#,
+            );
+        }
+        let files = connect(&CLAUDE_DESKTOP, &env, "claude-desktop");
+        for dirs in sets {
+            for dir in [dirs.data, dirs.mode] {
+                let config = json_of(&files[&dir.join("claude_desktop_config.json")]);
+                assert_eq!(config["deploymentMode"], "3p");
+            }
+            let config = json_of(&files[&dirs.three_p.join("claude_desktop_config.json")]);
+            assert_eq!(config["deploymentMode"], "3p");
+            assert_eq!(config["mcpServers"]["workspace"]["command"], "fixture");
+        }
     }
 
     #[test]
