@@ -114,6 +114,7 @@ export function AgentsView({
           <span className="cx-row-detail">{t("未检测到")}</span>
         </div>
       </div>
+      {agent.agent === "antigravity" ? <AntigravityHansButton busy={busy !== null} run={run} /> : null}
     </div>
   ) : (
     <AgentRow
@@ -198,6 +199,18 @@ export function AgentConnectDialog({
       </div>
     </div>
   );
+}
+
+function AntigravityHansButton({ busy, run }: { busy: boolean; run: Run }) {
+  const title = t("启动中文界面");
+  const launch = async () => {
+    const confirmed = await appConfirm(
+      t("首次使用会从 Antigravity-Hans 原项目下载并校验汉化工具。请先保存 Antigravity 中的工作，启动中文界面时可能会重启应用。"),
+      { title, confirmText: t("启动") },
+    );
+    if (confirmed) await run("launch:antigravity-hans", "launch_antigravity_hans", undefined, title);
+  };
+  return <button className="gw-soft-button" disabled={busy} onClick={() => void launch()} type="button">{title}</button>;
 }
 
 function AgentRow({
@@ -411,6 +424,7 @@ function AgentRow({
           />
           </div>
           <div className="rose-agent-tools">
+          {agent.agent === "antigravity" ? <AntigravityHansButton busy={busy !== null} run={run} /> : null}
           {isCodex && codexRun ? (
             <button
               aria-label={codexRun.running ? t("停止 Codex") : t("启动 Codex")}

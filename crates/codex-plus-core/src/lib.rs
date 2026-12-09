@@ -7,6 +7,7 @@ pub mod agent_cache;
 pub mod agent_mcp;
 pub mod agent_collaboration;
 pub mod agent_pet;
+pub mod antigravity_hans;
 pub mod anthropic_bridge;
 pub mod app_paths;
 pub mod assets;

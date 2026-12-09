@@ -898,6 +898,14 @@ pub fn save_gateway_binding(
     )
 }
 
+#[tauri::command]
+pub async fn launch_antigravity_hans() -> CommandResult<Option<GatewayPayload>> {
+    match codex_plus_core::antigravity_hans::launch().await {
+        Ok(()) => ok("已启动 Antigravity-Hans。", None),
+        Err(error) => failed(&format!("{error:#}"), None),
+    }
+}
+
 /// 断开一个 Agent，恢复它原来的直连设置。
 #[tauri::command]
 pub fn disable_gateway_binding(
