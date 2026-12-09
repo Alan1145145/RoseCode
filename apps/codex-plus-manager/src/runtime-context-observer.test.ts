@@ -7,6 +7,80 @@ const runtimeSource = readFileSync(
 const source = runtimeSource.slice(runtimeSource.indexOf("  function installCodexThreadContextObserver()"),
   runtimeSource.indexOf("  /** 把 append"));
 
+function appServerFixture() {
+  const body = runtimeSource.slice(runtimeSource.indexOf("  let codexPlusManagerAtom"),
+    runtimeSource.indexOf("  function installCodexThreadContextObserver()"));
+  const client = { sendRequest() {} };
+  const atom = {};
+  const manager = { forHost: (hostId: string) => {
+    assert.equal(hostId, "local");
+    return client;
+  } };
+  function scope() {
+    return { node: {}, get: (value: unknown) => value === atom ? manager : null };
+  }
+  const state = { anchors: [] as object[], current: true, afterWait: () => {} };
+  const window = { __codexRoot: { _internalRoot: { current: null as object | null } } };
+  const waits: number[] = [];
+  const api = new Function("document", "window", "codexPlusInjectionStillCurrent", "setTimeout",
+    "codexAppAssetCandidateUrls", "loadOptionalCodexAppModule", "sendCodexPlusDiagnostic",
+    `${body}\nreturn { find: codexPlusFindAppScope, connect: codexPlusAppServerClient };`)(
+    { querySelectorAll: () => state.anchors }, window, () => state.current,
+    (done: () => void, delay: number) => { waits.push(delay); state.afterWait(); done(); },
+    () => [], async () => ({ atom }), () => {},
+  );
+  return { ...api, client, scope, state, waits, root: window.__codexRoot._internalRoot };
+}
+
+describe("app-server scope discovery", () => {
+  it("finds useMemo scopes on deep React ancestors and still accepts legacy refs", () => {
+    const env = appServerFixture();
+    const scope = env.scope();
+    for (const memoizedState of [[scope, []], { current: scope }]) {
+      let fiber: object = { memoizedState: { memoizedState } };
+      for (let i = 0; i < 60; i++) fiber = { return: fiber };
+      env.state.anchors = [{ __reactFiber$fixture: fiber }];
+      assert.equal(env.find(), scope);
+    }
+  });
+
+  it("finds a scope in a sibling subtree when the composer has no scope", async () => {
+    const env = appServerFixture();
+    const scope = env.scope();
+    const composer = { sibling: { memoizedState: { memoizedState: [scope, []] } } };
+    env.root.current = { child: composer };
+    env.state.anchors = [{ __reactFiber$fixture: composer }];
+    assert.equal(await env.connect(), env.client);
+  });
+
+  it("reuses a valid scope during a rebuild and retries when the cache goes stale", async () => {
+    const env = appServerFixture();
+    const previous = env.scope();
+    const anchor = (scope: object) => ({ __reactFiber$fixture: { memoizedState: { memoizedState: [scope, []] } } });
+    env.state.anchors = [anchor(previous)];
+    assert.equal(await env.connect(), env.client);
+    env.state.anchors = [];
+    assert.equal(await env.connect(), env.client);
+    assert.deepEqual(env.waits, []);
+
+    previous.get = () => { throw new Error("stale scope"); };
+    env.state.afterWait = () => { env.state.anchors = [anchor(env.scope())]; };
+    assert.equal(await env.connect(), env.client);
+    assert.deepEqual(env.waits, [250]);
+  });
+
+  it("bounds discovery retries and stops after reinjection", async () => {
+    const missing = appServerFixture();
+    await assert.rejects(missing.connect(), /Codex 界面还没准备好/);
+    assert.deepEqual(missing.waits, Array(8).fill(250));
+
+    const replaced = appServerFixture();
+    replaced.state.afterWait = () => { replaced.state.current = false; };
+    await assert.rejects(replaced.connect(), /Codex 界面还没准备好/);
+    assert.deepEqual(replaced.waits, [250]);
+  });
+});
+
 function runtime() {
   const window = {} as any;
   const calls: any[] = [];

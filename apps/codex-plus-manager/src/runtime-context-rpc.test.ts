@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 
 const source = readFileSync(new URL("../../../assets/inject/renderer-inject/91-extension-rpc.js", import.meta.url), "utf8");
 type Frame = any[];
+class CodexPlusAppServerDiscoveryError extends Error {}
 
 function runtime() {
   const sent: Frame[] = [];
@@ -11,11 +12,13 @@ function runtime() {
   const calls: any[] = [];
   const toasts: string[] = [];
   const failures: string[] = [];
+  const diagnostics: unknown[] = [];
   const interceptors = new Map<string, boolean>();
   const state = {
     enabled: true,
     startFailure: "",
     refreshFailure: "",
+    clientFailure: null as Error | null,
     chain: async (value: any) => value,
   };
   const acknowledgements = new Map<string, () => void>();
@@ -61,7 +64,7 @@ function runtime() {
   const create = new Function("window", "codexPlusExtensionListeners", "codexPlusExtensionInterceptors",
     "codexPlusRunWaterfall", "codexPlusMarkExtensionFailure", "showToast", "codexPerModelContextEnabled",
     "prepareCodexThreadContextStart", "codexPlusAppServerClient", "refreshCodexThreadModelBeforeTurn",
-    "runCodexPlusExtensionCallback",
+    "runCodexPlusExtensionCallback", "CodexPlusAppServerDiscoveryError", "sendCodexPlusDiagnostic",
     `${source}\nreturn { decode: codexPlusRpcDecode, install: installCodexPlusRpcFrameInterceptor };`);
   const listeners = new Map();
   const api = create(window, listeners, interceptors, (_name: string, value: any) => state.chain(value),
@@ -75,6 +78,7 @@ function runtime() {
     },
     async (hostId: string) => {
       assert.equal(hostId, "local");
+      if (state.clientFailure) throw state.clientFailure;
       return client;
     },
     async (host: any, sendRequest: any, method: string, params: any) => {
@@ -84,7 +88,8 @@ function runtime() {
       await sendRequest("thread/resume", { threadId: params.threadId, excludeTurns: true }, { timeoutMs: 5000 });
       await sendRequest("thread/unsubscribe", { threadId: params.threadId }, { timeoutMs: 5000 });
       await sendRequest("thread/resume", { threadId: params.threadId, config: { model_context_window: 262144 } });
-    }, (_key: string, _name: string, run: () => any) => ({ ok: true, value: run() }));
+    }, (_key: string, _name: string, run: () => any) => ({ ok: true, value: run() }),
+    CodexPlusAppServerDiscoveryError, (event: string, detail: unknown) => diagnostics.push([event, detail]));
   const settle = async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -93,7 +98,7 @@ function runtime() {
     target.postMessage(["push", ["pipeline", receiver, ["subscribe"], [{
       type: "notification", key: { hostId }, methods: [["turn/completed"]], listener: ["export", -3],
     }]]]);
-  return { api, window, port, sent, received, calls, state, toasts, failures, listeners, interceptors, subscribe, settle };
+  return { api, window, port, sent, received, calls, state, toasts, failures, diagnostics, listeners, interceptors, subscribe, settle };
 }
 
 function startFrame(receiver = -19): Frame {
@@ -201,6 +206,26 @@ describe("runtime context through host RPC", () => {
     await env.settle();
     assert.deepEqual(env.sent, [["reject", 7, ["error", "Error", "window refresh failed"]]]);
     assert.deepEqual(env.toasts, ["window refresh failed"]);
+  });
+
+  it("sends the turn when only enhanced client discovery fails", async () => {
+    const env = runtime();
+    const error = new CodexPlusAppServerDiscoveryError("Codex 界面还没准备好，稍后再试");
+    env.state.clientFailure = error;
+    const frame = turnFrame();
+    env.port.postMessage(frame);
+    await env.settle();
+    assert.deepEqual(env.sent, [frame]);
+    assert.deepEqual(env.calls, []);
+    assert.deepEqual(env.toasts, []);
+    assert.deepEqual(env.diagnostics, [["composer_context_fail_open", { errorMessage: error.message }]]);
+
+    env.state.clientFailure = new Error(error.message);
+    env.port.postMessage(frame);
+    await env.settle();
+    assert.deepEqual(env.sent.at(-1), ["reject", 7, ["error", "Error", error.message]]);
+    assert.deepEqual(env.toasts, [error.message]);
+    assert.equal(env.diagnostics.length, 1);
   });
 
   it("preserves push numbering when reading a new conversation config fails", async () => {
@@ -329,9 +354,9 @@ describe("runtime context through host RPC", () => {
   it("upgrades an older interceptor without wrapping it", () => {
     const env = runtime();
     const original = env.window.__codexPlusRpcFrameInterceptor.original;
-    env.window.__codexPlusRpcFrameInterceptor.version = 6;
+    env.window.__codexPlusRpcFrameInterceptor.version = 7;
     env.api.install();
-    assert.equal(env.window.__codexPlusRpcFrameInterceptor.version, 7);
+    assert.equal(env.window.__codexPlusRpcFrameInterceptor.version, 8);
     assert.equal(env.window.__codexPlusRpcFrameInterceptor.original, original);
   });
 

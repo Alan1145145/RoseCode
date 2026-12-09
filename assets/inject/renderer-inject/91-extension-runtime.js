@@ -193,8 +193,8 @@
    * 会话写入：经 Codex 自己的 AppServerManager 调 app-server。
    *
    * 新版 Codex 在页面里用 `scope.get(管理器原子).forHost(hostId).sendRequest(method, params)` 发请求；原子是入口
-   * 模块的一个导出（名字随构建变），这里按「scope.get 出来的值带 forHost」把它找出来并缓存。scope 取自任意
-   * 带 React fiber 的界面节点，每次调用现取（界面重建后旧 scope 会失效）。只开放下面几个方法，不开放删除等。
+   * 模块的一个导出（名字随构建变），这里按「scope.get 出来的值带 forHost」把它找出来并缓存。优先从
+   * 当前 React 树读取 scope，界面重建期间可短暂回退到经已知原子验证的缓存。只开放下面几个方法。
    */
   const codexPlusSessionMethods = {
     list: "thread/list",
@@ -208,19 +208,57 @@
     compact: "thread/compact/start",
   };
   let codexPlusManagerAtom = null;
+  let codexPlusLastAppScope = null;
+
+  class CodexPlusAppServerDiscoveryError extends Error {}
 
   function codexPlusFindAppScope() {
+    const scopeFromFiber = (fiber) => {
+      for (let hook = fiber.memoizedState, index = 0; hook && index < 96; hook = hook.next, index += 1) {
+        const state = hook.memoizedState;
+        // Codex 26.1201+ 将 useScope 存在 useMemo 的 [scope, deps] 里。
+        const scope = Array.isArray(state) ? state[0] : (state?.current ?? state);
+        if (scope && typeof scope === "object" && typeof scope.get === "function" && scope.node) return scope;
+      }
+      return null;
+    };
+    const findFiber = (node, prefixes) => {
+      if (!node) return null;
+      const key = Object.getOwnPropertyNames(node).find((name) => prefixes.some((prefix) => name.startsWith(prefix)));
+      return key ? node[key] : null;
+    };
+    const seen = new Set();
+    const roots = new Set();
     const candidates = document.querySelectorAll("[data-app-action-sidebar-thread-id], [data-codex-composer-root], main, aside");
     for (const node of candidates) {
-      const key = Object.getOwnPropertyNames(node).find((name) => name.startsWith("__reactFiber$"));
-      let fiber = key ? node[key] : null;
-      for (let depth = 0; fiber && depth < 40; depth += 1, fiber = fiber.return) {
-        let hook = fiber.memoizedState;
-        for (let index = 0; hook && index < 64; index += 1, hook = hook.next) {
-          const scope = hook.memoizedState?.current;
-          if (scope && typeof scope.get === "function" && scope.node) return scope;
-        }
+      let fiber = findFiber(node, ["__reactFiber$"]);
+      for (let depth = 0; fiber && depth < 128 && !seen.has(fiber); depth += 1, fiber = fiber.return) {
+        seen.add(fiber);
+        const scope = scopeFromFiber(fiber);
+        if (scope) return scope;
+        if (!fiber.return) roots.add(fiber.stateNode?.current || fiber);
       }
+    }
+
+    // 管理器也可能挂在输入框的兄弟子树中，回退到根节点做限量扫描。
+    for (const node of [document.getElementById?.("root"), document.body, document.documentElement]) {
+      const fiber = findFiber(node, ["__reactContainer$", "__reactFiber$"]);
+      if (fiber) roots.add(fiber.stateNode?.current || fiber);
+    }
+    const currentRoot = window.__codexRoot?._internalRoot?.current;
+    const stack = [...roots];
+    if (currentRoot) stack.push(currentRoot);
+    const visited = new Set();
+    while (stack.length && visited.size < 4096) {
+      const fiber = stack.pop();
+      if (visited.has(fiber)) continue;
+      visited.add(fiber);
+      if (!seen.has(fiber)) {
+        const scope = scopeFromFiber(fiber);
+        if (scope) return scope;
+      }
+      if (fiber.sibling) stack.push(fiber.sibling);
+      if (fiber.child) stack.push(fiber.child);
     }
     return null;
   }
@@ -262,9 +300,8 @@
   }
 
   async function codexPlusAppServerClient(hostId = "local") {
-    const scope = codexPlusFindAppScope();
-    if (!scope) throw new Error("Codex 界面还没准备好，稍后再试");
-    const managerFrom = (atom) => {
+    const readManager = (scope, atom) => {
+      if (!scope || !atom) return null;
       try {
         const manager = scope.get(atom);
         return manager && typeof manager.forHost === "function" ? manager : null;
@@ -272,7 +309,20 @@
         return null;
       }
     };
-    let manager = codexPlusManagerAtom ? managerFrom(codexPlusManagerAtom) : null;
+    let scope = codexPlusFindAppScope();
+    if (!scope && codexPlusLastAppScope) {
+      const manager = readManager(codexPlusLastAppScope, codexPlusManagerAtom);
+      if (manager) return manager.forHost(hostId);
+      codexPlusLastAppScope = null;
+    }
+    // 切换会话时界面可能正在重建。旧注入实例结束等待后也不再继续探测。
+    for (let attempt = 0; !scope && attempt < 8 && codexPlusInjectionStillCurrent(); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (codexPlusInjectionStillCurrent()) scope = codexPlusFindAppScope();
+    }
+    if (!scope) throw new CodexPlusAppServerDiscoveryError("Codex 界面还没准备好，稍后再试");
+    const managerFrom = (atom) => readManager(scope, atom);
+    let manager = managerFrom(codexPlusManagerAtom);
     if (!manager) {
       // 优先按能力识别：遍历 ESM 块导出，认 scope.get 出来带 forHost 的值。
       const found = await codexPlusFindManagerByCapability(scope, managerFrom);
@@ -322,8 +372,10 @@
         }
       }
     }
-    if (!manager) throw new Error("没有找到 Codex 的 app-server 连接（Codex 版本不兼容）");
-    return manager.forHost(hostId);
+    if (!manager) throw new CodexPlusAppServerDiscoveryError("没有找到 Codex 的 app-server 连接（Codex 版本不兼容）");
+    const client = await manager.forHost(hostId);
+    codexPlusLastAppScope = scope;
+    return client;
   }
 
   function installCodexThreadContextObserver() {
