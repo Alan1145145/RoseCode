@@ -90,6 +90,7 @@ const AGENT_BRANDS: Record<string, string> = {
   qoder: "qoder-color",
   "qoder-cn": "qoder-color",
   "grok-app": "grok",
+  "grok-build": "grok",
   zcode: "zai",
   workbuddy: "workbuddy-color",
   "workbuddy-ai": "workbuddy-color",

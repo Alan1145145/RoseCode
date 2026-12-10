@@ -32,6 +32,7 @@ pub use files::{FileFormat, FileSet, YamlDoc, object_entry};
 /// 写进各 Agent 配置里的供应商 id / 名字。
 pub const PROVIDER_ID: &str = "codexplus";
 pub const PROVIDER_NAME: &str = "RoseCode";
+pub const GROK_BUILD_DESKTOP_ID: &str = "grok-build";
 
 /// Agent 发给网关用的协议（写配置时选用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -119,7 +120,7 @@ impl std::fmt::Debug for AgentSpec {
     }
 }
 
-/// 全部通用 Agent，按界面上的顺序。
+/// 全部由 RoseCode 写入配置的通用 Agent，按界面上的顺序。
 pub fn all() -> &'static [&'static AgentSpec] {
     static ALL: OnceLock<Vec<&'static AgentSpec>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -134,6 +135,9 @@ pub fn all() -> &'static [&'static AgentSpec] {
 }
 
 pub fn spec(id: &str) -> Option<&'static AgentSpec> {
+    if id == GROK_BUILD_DESKTOP_ID {
+        return Some(&catalog_apps::GROK_BUILD_DESKTOP);
+    }
     if id == catalog_apps::CLAUDE_DESKTOP_LOCAL.id {
         return Some(&catalog_apps::CLAUDE_DESKTOP_LOCAL);
     }

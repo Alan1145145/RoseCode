@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { agentDiagnosticPresentation, canReconnectAgent, diagnosticErrorLabel, diagnosticEvidenceLabel, disconnectFileLabel, disconnectPreviewReady, fullSwitchReady } from "./gateway-agent-safety.ts";
 import { disabledGroup } from "./gateway-model.ts";
+import { GROK_BUILD_AGENT } from "./grok-build-gateway.ts";
 import type { GatewayAgentDiagnostics, GatewayAgentView, GatewayDisconnectPreview } from "./gateway-model.ts";
 
 const agent = (state?: GatewayAgentDiagnostics["state"]): GatewayAgentView => ({
@@ -133,6 +134,7 @@ function harness(own = false) {
       tf: (text: string, args: string[]) => text.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]),
     },
     "./gateway-agent-safety": { disconnectFileLabel, disconnectPreviewReady },
+    "./grok-build-gateway": { GROK_BUILD_AGENT },
     "./use-escape-layer": { useEscapeLayer: (_active: boolean, close: () => void) => { escape = close; } },
     "./use-modal-focus": { useModalFocus: () => {} },
   };

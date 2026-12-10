@@ -1156,6 +1156,10 @@
   border-color: hsl(var(--destructive));
 }
 
+.gw-inline-input.gw-grok-build-endpoint {
+  width: min(16rem, 100%);
+}
+
 .gw-inline-check {
   cursor: pointer;
 }

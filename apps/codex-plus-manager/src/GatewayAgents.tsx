@@ -48,6 +48,7 @@ import { isTriggerVisible, resolvePopoverLayout } from "./popover-layer";
 import { singleAgent, visibleAgents } from "./agent-focus-model";
 import { useAgentFocus } from "./agent-focus-store";
 import { CxBadge, CxCard, CxEmpty, CxSection, CxStatusIcon } from "./cx-layout";
+import { GROK_BUILD_AGENT, grokBuildPublicBaseUrl } from "./grok-build-gateway";
 import { AGENT_ICONS, AutoTag, Avatar, ModelViewGlyph, Switch, avatarOf, loadFavorites, saveFavorites, type Notify, type Run, AgentIcon } from "./gateway-ui";
 
 /** Codex 行的启动 / 停止：和侧栏 `cx-side-run` 用的同一份 App 状态（`App` 里只建一份，两处共用）。 */
@@ -353,6 +354,8 @@ function AgentRow({
     ? drift?.by ? tf("配置被 {0} 改了", [drift.by]) : t("当前文件与接入配置不一致")
     : connected && isClaude
     ? "opus · sonnet · haiku"
+    : agent.agent === GROK_BUILD_AGENT && !connected
+      ? t("使用 HTTPS 网关接入桌面版")
     : agent.agent === "antigravity" && !connected
       ? t(agent.hint ?? "")
       : "";
@@ -489,7 +492,7 @@ function AgentRow({
           agent={agent}
           busy={busy !== null}
           onApply={(previewToken) => disconnectTarget === "disconnect"
-            ? run(`disable:${agent.agent}`, "disable_gateway_binding", { agent: agent.agent, previewToken }, t("断开并还原"))
+            ? run(`disable:${agent.agent}`, "disable_gateway_binding", { agent: agent.agent, previewToken }, t(agent.agent === GROK_BUILD_AGENT ? "断开网关" : "断开并还原"))
             : run(`own:${agent.agent}`, "use_gateway_own_model", { agent: agent.agent, model: disconnectTarget.model, previewToken }, t("断开并直连"))}
           onFullSwitch={(previewToken) => run(`disable:${agent.agent}`, "disable_gateway_binding_full_switch", { agent: agent.agent, previewToken }, t("断开并还原"))}
           onClose={() => setDisconnectTarget(null)}
@@ -551,9 +554,9 @@ function AgentDetail({
   const validWindow = windowValue === null || (Number.isFinite(windowValue) && windowValue >= 1000);
   const windowInvalid = windowTouched && !validWindow;
   // 通用 Agent 有的只能在自己界面里填 Key（如 Zed 存在钥匙串里）：给出地址和本 Agent 的网关 token 一键复制。
-  const [copied, setCopied] = useState<"url" | "token" | null>(null);
+  const [copied, setCopied] = useState<"url" | "token" | "model" | null>(null);
   const token = payload?.gateway.bindings[agent.agent as GatewayAgentId]?.token ?? "";
-  const copy = (kind: "url" | "token", text: string) => {
+  const copy = (kind: "url" | "token" | "model", text: string) => {
     void navigator.clipboard.writeText(text).then(() => {
       setCopied(kind);
       window.setTimeout(() => setCopied((current) => (current === kind ? null : current)), 1500);
@@ -591,7 +594,9 @@ function AgentDetail({
       {agentDiagnosticPresentation(agent, Boolean(payload?.helperRunning)).tone === "error" ? (
         <AgentDiagnostics agent={agent} helperRunning={Boolean(payload?.helperRunning)} />
       ) : null}
-      {agent.hint ? (
+      {agent.agent === GROK_BUILD_AGENT ? (
+        <GrokBuildGatewayFields agent={agent} copied={copied} copy={copy} token={token} />
+      ) : agent.hint ? (
         <SetLine hint={t(agent.hint)} title={tf("在 {0} 里", [agent.name])}>
           {agent.enabled ? (
             <>
@@ -765,10 +770,59 @@ function AgentDetail({
               <FolderOpen aria-hidden="true" className="h-4 w-4" />
             </button>
           ) : null}
-          <button className="gw-danger-link" disabled={busy !== null} onClick={onDisconnect} type="button">{t("断开并还原")}</button>
+          <button className="gw-danger-link" disabled={busy !== null} onClick={onDisconnect} type="button">{t(agent.agent === GROK_BUILD_AGENT ? "断开网关" : "断开并还原")}</button>
         </div>
       </div>
     </div>
+  );
+}
+
+const GROK_BUILD_GATEWAY_ROOT_KEY = "rosecode.grok-build.gateway-root";
+
+function GrokBuildGatewayFields({ agent, token, copied, copy }: {
+  agent: GatewayAgentView;
+  token: string;
+  copied: "url" | "token" | "model" | null;
+  copy: (kind: "url" | "token" | "model", text: string) => void;
+}) {
+  const [root, setRoot] = useState(() => {
+    try { return localStorage.getItem(GROK_BUILD_GATEWAY_ROOT_KEY) ?? ""; } catch { return ""; }
+  });
+  const baseUrl = grokBuildPublicBaseUrl(root, agent.baseUrl);
+  const model = agent.defaultModel || agent.models[0] || "";
+  const title = t("HTTPS 网关地址");
+  return (
+    <>
+      <SetLine hint={tf("反代目标：{0}", [`${agent.baseUrl}/v1`])} title={title} tooltip={t("填写 Grok Build 云端能访问的 HTTPS 地址，只转发这个 Agent 的网关路径。供应商的 API Key 留在 RoseCode。")}>
+        <input
+          aria-invalid={Boolean(root.trim()) && !baseUrl}
+          aria-label={title}
+          className="gw-inline-input gw-grok-build-endpoint"
+          onBlur={() => {
+            if (!root.trim() || baseUrl) {
+              try { localStorage.setItem(GROK_BUILD_GATEWAY_ROOT_KEY, root.trim()); } catch { /* 浏览器禁用本地存储时仍可复制。 */ }
+            }
+          }}
+          onChange={(event) => setRoot(event.currentTarget.value)}
+          placeholder="https://gateway.example.com"
+          type="url"
+          value={root}
+        />
+      </SetLine>
+      <SetLine hint={agent.hint ? t(agent.hint) : undefined} title={t("在 Grok Build 里")}>
+        <button className="gw-text-button" disabled={!baseUrl} onClick={() => { if (baseUrl) copy("url", baseUrl); }} title={baseUrl ?? undefined} type="button">
+          {copied === "url" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{t("复制地址")}
+        </button>
+        <button className="gw-text-button" disabled={!token} onClick={() => copy("token", token)} type="button">
+          {copied === "token" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{t("复制 token")}
+        </button>
+        {model ? (
+          <button className="gw-text-button" onClick={() => copy("model", model)} title={model} type="button">
+            {copied === "model" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{t("复制模型 ID")}
+          </button>
+        ) : null}
+      </SetLine>
+    </>
   );
 }
 

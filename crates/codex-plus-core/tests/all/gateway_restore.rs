@@ -73,6 +73,40 @@ fn read(path: &std::path::Path) -> String {
 }
 
 #[test]
+fn grok_build_desktop_has_a_separate_manually_configured_gateway() {
+    use codex_plus_core::gateway::{agents, diagnostics, disconnect_preview, server};
+
+    let fixture = fixture(57448);
+    let ctx = &fixture.ctx;
+    let cli_config = ctx.grok_home.join("config.toml");
+    let original = "[models]\ndefault = \"grok-4\"\n";
+    std::fs::write(&cli_config, original).unwrap();
+    let agent = ToolId::parse(agents::GROK_BUILD_DESKTOP_ID);
+    let gateway = enable_binding(ctx, &agent, binding()).unwrap();
+    let token = &gateway.active_binding(&agent).unwrap().token;
+    assert!(!token.is_empty());
+    assert!(gateway.binding(&ToolId::Grok).is_none());
+    assert_eq!(read(&cli_config), original);
+    assert!(server::exposed_models(&gateway, &agent).contains(&"deepseek-v4-pro".into()));
+    for route in ["models", "chat/completions", "responses"] {
+        assert_eq!(
+            server::split_gateway_path(&format!("/gw/grok-build/v1/{route}")),
+            Some((agent.clone(), format!("/{route}")))
+        );
+    }
+    let status = diagnostics::inspect(ctx, &agent, &gateway, true, &Default::default());
+    assert_eq!(status.state, "awaitingTraffic");
+
+    let settings = ctx.settings.load().unwrap();
+    let preview = disconnect_preview::preview(ctx, &settings, &agent).unwrap();
+    assert!(preview.can_disconnect);
+    assert!(preview.files.is_empty());
+    let saved = disable_binding(ctx, &settings, &agent).unwrap();
+    assert!(saved.active_binding(&agent).is_none());
+    assert_eq!(read(&cli_config), original);
+}
+
+#[test]
 fn codex_direct_selection_survives_a_stale_enabled_gateway_binding() {
     let mut fixture = fixture(57447);
     let ctx = &mut fixture.ctx;

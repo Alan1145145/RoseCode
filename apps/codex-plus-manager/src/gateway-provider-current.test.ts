@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { agentModels, blankBinding, disabledGroup, draftFromBinding, isFavoriteModel, modelDisplay, ownPickerSection, pickerSections, providerEnabled, qualifiedProvider, servingProviders, type GatewayPayload, type OwnModels } from "./gateway-model.ts";
 import { modelSlugFromRowName } from "./model-metadata.ts";
+import { GROK_BUILD_AGENT } from "./grok-build-gateway.ts";
 
 const source = readFileSync(new URL("./GatewayAgents.tsx", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const ts = createRequire(import.meta.url)("typescript");
@@ -335,6 +336,7 @@ test("选择模型或修改详情保存失败时保持已保存的显示", async
     draftFromBinding: (binding: any) => ({ model: binding.model, poolExclude: [] }),
     bindingFromDraft: (draft: unknown) => draft,
     validateDraft: () => validationError,
+    GROK_BUILD_AGENT,
     agentDiagnosticPresentation: () => ({ tone: "pending", badge: "", reconnect: false }),
     agentStatusText: () => "",
     agentModels: () => [],
@@ -395,6 +397,7 @@ test("已接入和已断开的 Agent 都能确认重置历史模型选择", asyn
     useState: (initial: any) => [typeof initial === "function" ? initial() : initial, () => {}],
     useEffect: () => {},
     draftFromBinding: () => ({ model: "provider/saved", poolExclude: [] }),
+    GROK_BUILD_AGENT,
     agentDiagnosticPresentation: () => ({ tone: "pending", badge: "", reconnect: false }),
     agentStatusText: () => "",
     agentModels: () => [],

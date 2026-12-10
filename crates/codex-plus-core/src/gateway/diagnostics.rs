@@ -200,6 +200,8 @@ pub fn inspect(
             ToolId::Codex => codex(&mut config, binding),
             ToolId::Claude => claude(&mut config, binding),
             ToolId::Grok => grok(&mut config, binding),
+            // 远程 BYOK 配置只从实际请求确认，不读桌面端的账户设置。
+            ToolId::Unknown(id) if id == agents::GROK_BUILD_DESKTOP_ID => {}
             _ => match agents::spec(agent.as_str()) {
                 Some(spec) => generic(&mut config, spec, gateway, binding),
                 None => config.add(Path::new(""), "", "unsupported_agent", None, None),

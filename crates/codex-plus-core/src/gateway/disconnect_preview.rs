@@ -260,7 +260,10 @@ fn collect_agent_sources(
             if let Some(spec) = agents::spec(other.as_str()) {
                 let path = agents::connect::stash_path(ctx, spec.id);
                 let saved = sources.read(&path)?;
-                sources.read(&(spec.config_path)(&ctx.agent_env))?;
+                let config_path = (spec.config_path)(&ctx.agent_env);
+                if !config_path.as_os_str().is_empty() {
+                    sources.read(&config_path)?;
+                }
                 if let Some(saved) = saved
                     .as_deref()
                     .and_then(|text| serde_json::from_str::<AgentStash>(text).ok())

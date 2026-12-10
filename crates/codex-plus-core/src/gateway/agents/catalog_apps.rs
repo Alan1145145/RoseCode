@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 use crate::gateway::agents::catalog_core::{opencode_provider, output_limit};
 use crate::gateway::agents::files::{parse_jsonc, strip_jsonc, yaml_block};
 use crate::gateway::agents::{
-    AgentEnv, AgentSpec, AgentWire, FileSet, Os, PROVIDER_ID, PROVIDER_NAME, Wiring, object_entry,
+    AgentEnv, AgentSpec, AgentWire, FileSet, GROK_BUILD_DESKTOP_ID, Os, PROVIDER_ID, PROVIDER_NAME,
+    Wiring, object_entry,
 };
 
 pub static SPECS: &[AgentSpec] = &[
@@ -34,6 +35,19 @@ pub static SPECS: &[AgentSpec] = &[
     ASTRBOT,
     OPENCLAW,
 ];
+
+/// Grok Build 桌面版在自己的 Models 页手动填写 HTTPS 地址和网关令牌。
+/// 云端可以访问其它电脑上的 RoseCode，因此这里不要求本机安装桌面程序。
+pub const GROK_BUILD_DESKTOP: AgentSpec = AgentSpec {
+    id: GROK_BUILD_DESKTOP_ID,
+    name: "Grok Build",
+    binary: "",
+    wire: AgentWire::Chat,
+    detect: |_| true,
+    config_path: |_| PathBuf::new(),
+    write: |_, _, _| Ok(()),
+    hint: "在 Grok Build 的设置 › 模型中启用「使用 OpenAI 兼容 API 密钥」，填写基础 URL 和网关令牌，再添加模型 ID。",
+};
 
 // ---------------------------------------------------------------- 公用小工具
 

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { t, tf } from "./i18n";
 import type { GatewayAgentView, GatewayDisconnectPreview, PickerItem } from "./gateway-model";
 import { disconnectFileLabel, disconnectPreviewReady, fullSwitchReady } from "./gateway-agent-safety";
+import { GROK_BUILD_AGENT } from "./grok-build-gateway";
 import { useEscapeLayer } from "./use-escape-layer";
 import { useModalFocus } from "./use-modal-focus";
 
@@ -85,7 +86,8 @@ export function AgentDisconnectDialog({
       }
     }
   };
-  const title = ownModel ? tf("断开并直连 {0}", [agent.name]) : tf("断开 {0} 并还原", [agent.name]);
+  const manualDesktop = agent.agent === GROK_BUILD_AGENT;
+  const title = manualDesktop ? t("断开 Grok Build 网关") : ownModel ? tf("断开并直连 {0}", [agent.name]) : tf("断开 {0} 并还原", [agent.name]);
 
   return createPortal(
     <div className="gw-modal-backdrop gw-portal" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
@@ -100,7 +102,7 @@ export function AgentDisconnectDialog({
             <p className="gw-disconnect-note">{tf("还原后将选择 {0}，使用 {1} 的登录或 Key 直连。下面仅预览接入配置的还原差异。", [ownModel.label, ownModel.direct || agent.name])}</p>
           ) : null}
           {!ownModel ? (
-            <p className="gw-disconnect-note">{tf("{0} 将恢复接入前的设置，以下为要改回的项。", [agent.name])}</p>
+            <p className="gw-disconnect-note">{manualDesktop ? t("断开后，Grok Build 的请求会被此网关拒绝。可在桌面版的 Models 设置中移除网关地址和令牌。") : tf("{0} 将恢复接入前的设置，以下为要改回的项。", [agent.name])}</p>
           ) : null}
           {loaded.state === "loading" ? (
             <p className="gw-disconnect-note" role="status"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />{t("正在检查文件与还原差异…")}</p>
@@ -137,7 +139,7 @@ export function AgentDisconnectDialog({
           <Button data-autofocus disabled={blocked} onClick={close} size="sm" type="button" variant="ghost">{t("取消")}</Button>
           <Button className="gw-disconnect-confirm" disabled={blocked || !ready} onClick={() => void apply()} size="sm" type="button">
             {applying ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : <Unplug aria-hidden="true" className="h-3.5 w-3.5" />}
-            {applying ? t("正在还原…") : ownModel ? t("断开并直连") : fullSwitch ? t("完整切换并断开") : t("断开并还原")}
+            {manualDesktop ? t("断开网关") : applying ? t("正在还原…") : ownModel ? t("断开并直连") : fullSwitch ? t("完整切换并断开") : t("断开并还原")}
           </Button>
         </footer>
       </div>

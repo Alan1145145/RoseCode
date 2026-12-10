@@ -210,6 +210,8 @@ fn listed_agents(
     env: &codex_plus_core::gateway::agents::AgentEnv,
 ) -> Vec<(ToolId, bool)> {
     let mut agents: Vec<_> = GATEWAY_AGENTS.iter().cloned().map(|agent| (agent, true)).collect();
+    // 桌面版通过 HTTPS 手动配置，可在其它设备上运行。
+    agents.push((ToolId::parse(codex_plus_core::gateway::agents::GROK_BUILD_DESKTOP_ID), true));
     for spec in codex_plus_core::gateway::agents::all() {
         let connected = gateway.bindings.get(spec.id).is_some_and(|binding| binding.enabled);
         let available = connected || codex_plus_core::gateway::agents::installed(spec, env);
@@ -396,7 +398,7 @@ fn build_payload(settings: &BackendSettings, gateway: GatewaySettings) -> Gatewa
             GatewayAgentView {
                 agent: agent.as_str().to_string(),
                 name: if *agent == ToolId::Grok {
-                    "Grok Build"
+                    "Grok CLI"
                 } else {
                     codex_plus_core::tools::tool_display_name(agent)
                 }
@@ -2159,7 +2161,10 @@ mod tests {
         let env = AgentEnv::at(home.path());
         let mut gateway = GatewaySettings::default();
         let listed = super::listed_agents(&gateway, &env);
-        assert_eq!(listed.len(), 11);
+        assert_eq!(listed.len(), 12);
+        assert!(listed.iter().any(|(agent, available)| {
+            agent.as_str() == codex_plus_core::gateway::agents::GROK_BUILD_DESKTOP_ID && *available
+        }));
         for id in [
             "claude-desktop", "gemini-cli", "opencode", "openclaw",
             "hermes", "pi", "minimax-code", "antigravity",
