@@ -1,5 +1,11 @@
 # 更新日志
 
+## 1.0.6 - 2026-12-10
+
+- 「Agent 接入」新增 Grok Build 桌面版入口，可通过 HTTPS 网关使用 RoseCode 的自定义供应商。连接详情提供基础 URL、网关令牌和模型 ID。原命令行入口显示为 Grok CLI。
+- 移除「Agent 接入」中的 Reasonix Studio 卡片，补上 VS Code Chat 和 Pi 的图标。
+- Antigravity 按钮更名为「启用中文」。GitHub 安装包可复用本机已有的 Antigravity-Hans v0.5.7 缓存。
+
 ## 1.0.5 - 2026-12-10
 
 - 「Agent 接入」现列出 Claude Code、Claude Desktop、Codex、Gemini CLI、Grok Build、OpenCode、OpenClaw、Hermes、Pi、MiniMax Code 和 Antigravity。未检测到客户端时也会显示入口和状态。
