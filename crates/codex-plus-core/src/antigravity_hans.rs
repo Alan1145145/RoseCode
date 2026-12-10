@@ -1,4 +1,4 @@
-//! 按需使用 Antigravity-Hans 原项目发布的独立启动器。
+//! 启动随 RoseCode 提供的 Antigravity-Hans，本地校验后使用。
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -9,7 +9,6 @@ use anyhow::{Context, bail};
 use sha2::{Digest, Sha256};
 
 const VERSION: &str = "v0.5.7";
-const RELEASE_URL: &str = "https://github.com/yuexps/Antigravity-Hans/releases/download";
 
 struct ReleaseAsset {
     name: String,
@@ -72,68 +71,23 @@ impl ReleaseAsset {
         })
     }
 
-    async fn download(&self) -> anyhow::Result<Vec<u8>> {
-        let url = format!("{RELEASE_URL}/{VERSION}/{}", self.name);
-        let client = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(180))
-            .build()?;
-        let mut bytes = Vec::with_capacity(self.size);
-        for _ in 0..3 {
-            if let Err(error) = self.download_attempt(&client, &url, &mut bytes).await {
-                if !error.downcast_ref::<reqwest::Error>().is_some_and(|error| {
-                    error.is_connect() || error.is_timeout() || error.is_body() || error.is_decode()
-                }) {
-                    return Err(error);
-                }
-            }
-            if bytes.len() == self.size {
-                break;
-            }
+    fn stage(&self, path: &Path, bundled: &[u8]) -> anyhow::Result<()> {
+        // 升级用户可以继续使用 1.0.5 中已获取并校验通过的附件。
+        if self.cache_valid(path) {
+            return Ok(());
         }
-        if bytes.len() != self.size {
-            bail!("Antigravity-Hans 下载未完成，请检查与 GitHub 的连接后重试。");
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => bail!("现有 Antigravity-Hans 文件校验失败：{}", path.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("无法读取 Antigravity-Hans 文件状态"),
         }
-        if !self.verifies(&bytes) {
-            bail!("Antigravity-Hans 下载文件 SHA-256 校验失败。");
+        if bundled.is_empty() {
+            bail!("这个 RoseCode 构建未内置 Antigravity 中文包。");
         }
-        Ok(bytes)
-    }
-
-    async fn download_attempt(
-        &self,
-        client: &reqwest::Client,
-        url: &str,
-        bytes: &mut Vec<u8>,
-    ) -> anyhow::Result<()> {
-        let offset = bytes.len();
-        let mut request = client.get(url);
-        if offset > 0 {
-            request = request.header(reqwest::header::RANGE, format!("bytes={offset}-"));
+        if !self.verifies(bundled) {
+            bail!("内置 Antigravity 中文包与当前平台的发布校验值不符。");
         }
-        let mut response = request
-            .send()
-            .await
-            .context("下载 Antigravity-Hans 失败")?
-            .error_for_status()
-            .context("Antigravity-Hans 发布附件不可用")?;
-        if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-            let expected = format!("bytes {offset}-{}/{}", self.size - 1, self.size);
-            let range = response.headers().get(reqwest::header::CONTENT_RANGE);
-            if range.and_then(|header| header.to_str().ok()) != Some(expected.as_str()) {
-                bail!("Antigravity-Hans 下载续传范围与发布记录不符。");
-            }
-        } else {
-            bytes.clear();
-        }
-        while let Some(chunk) = response.chunk().await.context("读取汉化工具下载内容失败")?
-        {
-            if chunk.len() > self.size - bytes.len() {
-                bail!("Antigravity-Hans 下载大小与发布记录不符。");
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(())
+        crate::settings::atomic_write(path, bundled).context("无法写入内置 Antigravity 中文包")
     }
 }
 
@@ -154,23 +108,14 @@ fn reported_start_error(path: &Path, offset: u64) -> std::io::Result<bool> {
         .any(|line| line.starts_with("[错误]")))
 }
 
-/// 只启动当前平台已校验的发布包。首启下载，后续复用本地副本。
-pub async fn launch() -> anyhow::Result<()> {
+/// 首次使用时释放内置附件，后续复用校验通过的本地副本。
+pub async fn launch(bundled: &[u8]) -> anyhow::Result<()> {
     static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _guard = START.lock().await;
     let asset = ReleaseAsset::current()?;
     let dir = release_directory(&crate::paths::default_app_state_dir());
     let executable = dir.join(&asset.name);
-    if !asset.cache_valid(&executable) {
-        if std::fs::symlink_metadata(&executable).is_ok() {
-            bail!(
-                "现有 Antigravity-Hans 文件校验失败：{}",
-                executable.display()
-            );
-        }
-        let bytes = asset.download().await?;
-        crate::settings::atomic_write(&executable, &bytes)?;
-    }
+    asset.stage(&executable, bundled)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -252,32 +197,23 @@ mod tests {
         assert!(reported_start_error(&log, previous.len() as u64).unwrap());
     }
 
-    #[tokio::test]
-    async fn interrupted_download_resumes_from_the_received_byte_count() {
-        use wiremock::matchers::{header, method};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(header("range", "bytes=2-"))
-            .respond_with(
-                ResponseTemplate::new(206)
-                    .insert_header("Content-Range", "bytes 2-2/3")
-                    .set_body_string("c"),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
+    #[test]
+    fn first_use_stages_only_verified_bundled_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("v0.5.7").join("fixture");
         let asset = ReleaseAsset {
             name: "fixture".into(),
             size: 3,
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
         };
-        let mut bytes = b"ab".to_vec();
-        asset
-            .download_attempt(&reqwest::Client::new(), &server.uri(), &mut bytes)
-            .await
-            .unwrap();
-        assert!(asset.verifies(&bytes));
+        assert!(asset.stage(&file, b"").is_err());
+        assert!(asset.stage(&file, b"abd").is_err());
+        assert!(!file.exists());
+        asset.stage(&file, b"abc").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"abc");
+        asset.stage(&file, b"").unwrap();
+        std::fs::write(&file, b"abd").unwrap();
+        assert!(asset.stage(&file, b"abc").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"abd");
     }
 }

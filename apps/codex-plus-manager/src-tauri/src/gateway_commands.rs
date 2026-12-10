@@ -900,8 +900,9 @@ pub fn save_gateway_binding(
 
 #[tauri::command]
 pub async fn launch_antigravity_hans() -> CommandResult<Option<GatewayPayload>> {
-    match codex_plus_core::antigravity_hans::launch().await {
-        Ok(()) => ok("已启动 Antigravity-Hans。", None),
+    let bundled = include_bytes!(concat!(env!("OUT_DIR"), "/antigravity-hans.bin"));
+    match codex_plus_core::antigravity_hans::launch(bundled).await {
+        Ok(()) => ok("已启用 Antigravity 中文界面。", None),
         Err(error) => failed(&format!("{error:#}"), None),
     }
 }

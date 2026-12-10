@@ -65,6 +65,8 @@ export const AGENT_ICONS: Record<string, string> = {
   grok: new URL("./assets/agents/grok.svg", import.meta.url).href,
   codex: new URL("./assets/agents/codex.svg", import.meta.url).href,
   codexApp: new URL("./assets/agents/codex.svg", import.meta.url).href,
+  vscode: new URL("./assets/agents/vscode-color.svg", import.meta.url).href,
+  pi: new URL("./assets/agents/pi-color.svg", import.meta.url).href,
 };
 
 /** 通用 Agent → 打包的品牌图标（assets/providers，来源见该目录的 LICENSE.txt）；没有的用名字首字母。 */
@@ -107,7 +109,7 @@ for (const [agent, key] of Object.entries(AGENT_BRANDS)) {
 
 /** 彩色图标原样显示；单色图标用遮罩跟随文字颜色。 */
 export function agentIconIsColor(agent: string): boolean {
-  return agent === "codex" || Boolean(AGENT_BRANDS[agent]?.endsWith("-color"));
+  return agent === "codex" || agent === "vscode" || agent === "pi" || Boolean(AGENT_BRANDS[agent]?.endsWith("-color"));
 }
 
 /**

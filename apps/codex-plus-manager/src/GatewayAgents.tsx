@@ -99,7 +99,7 @@ export function AgentsView({
   // 没勾选的 Agent 不列；它们已经接入的话照常工作，到设置里「我用的 Agent」重新勾选就能再管理。
   const focus = useAgentFocus();
   const solo = singleAgent(focus);
-  const agents = visibleAgents(focus, payload?.agents ?? []);
+  const agents = visibleAgents(focus, payload?.agents ?? []).filter((agent) => agent.agent !== "reasonix");
   const [expanded, setExpanded] = useState<string | null>(solo);
   const connected = agents.filter((agent) => agent.enabled);
   const others = agents.filter((agent) => !agent.enabled);
@@ -202,15 +202,15 @@ export function AgentConnectDialog({
 }
 
 function AntigravityHansButton({ busy, run }: { busy: boolean; run: Run }) {
-  const title = t("启动中文界面");
-  const launch = async () => {
+  const title = t("启用中文");
+  const enable = async () => {
     const confirmed = await appConfirm(
-      t("首次使用会从 Antigravity-Hans 原项目下载并校验汉化工具。请先保存 Antigravity 中的工作，启动中文界面时可能会重启应用。"),
-      { title, confirmText: t("启动") },
+      t("启用中文时可能会重启 Antigravity。请先保存当前工作。"),
+      { title, confirmText: title },
     );
     if (confirmed) await run("launch:antigravity-hans", "launch_antigravity_hans", undefined, title);
   };
-  return <button className="gw-soft-button" disabled={busy} onClick={() => void launch()} type="button">{title}</button>;
+  return <button className="gw-soft-button" disabled={busy} onClick={() => void enable()} type="button">{title}</button>;
 }
 
 function AgentRow({

@@ -6,9 +6,18 @@ Grok: https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/stati
 Retrieved: 2026-10-08
 Brand trademarks belong to their respective owners.
 
+VS Code icon by Microsoft, from VS Code Codicons (CC BY 4.0).
+Source: https://github.com/microsoft/vscode-codicons/blob/main/src/icons/vscode.svg
+License: https://creativecommons.org/licenses/by/4.0/
+Adaptation: filled with VS Code blue (#007ACC).
+
+Pi icon from Pi's favicon, unchanged, under the MIT License below.
+Source: https://github.com/earendil-works/pi/blob/main/apps/p2/public/icons/favicon.svg
+
 MIT License
 
 Copyright (c) 2023 LobeHub
+Copyright (c) 2026 Earendil Inc. (Pi icon)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

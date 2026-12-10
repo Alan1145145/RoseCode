@@ -16,6 +16,19 @@ import { hubAgents, hubFeed, hubPoolState } from "./hub-overview-model.ts";
 
 const read = (name: string) => readFileSync(new URL(`./${name}`, import.meta.url), "utf8");
 
+test("接入列表隐藏 Reasonix，并使用内置的 VS Code Chat 与 Pi 图标", () => {
+  const agents = read("GatewayAgents.tsx");
+  assert.match(agents, /visibleAgents\(focus, payload\?\.agents \?\? \[\]\)\.filter\(\(agent\) => agent\.agent !== "reasonix"\)/);
+  assert.match(agents, /const title = t\("启用中文"\)/);
+
+  const ui = read("gateway-ui.tsx");
+  for (const agent of ["vscode", "pi"]) {
+    const asset = `assets/agents/${agent}-color.svg`;
+    assert.ok(ui.includes(`${agent}: new URL("./${asset}", import.meta.url).href`));
+    assert.match(read(asset), /^<svg[\s>]/);
+  }
+});
+
 function payload(): GatewayPayload {
   return {
     gateway: { version: 1, bindings: {}, keyPolicy: { mode: "sticky" }, restoreOnExit: false },
