@@ -566,6 +566,43 @@ async fn encrypted_agent_content_is_rejected_before_contacting_chat_upstream() {
 }
 
 #[tokio::test]
+async fn responses_tool_output_compat_only_replaces_encrypted_parts_when_enabled() {
+    for enabled in [false, true] {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let upstream = tokio::spawn(capture_json_request_once(listener));
+        let mut request = json!({"model":"custom-model","stream":false,
+            "include":["reasoning.encrypted_content","output.encrypted_content"],
+            "input":[
+                {"type":"reasoning","encrypted_content":"keep","summary":[]},
+                {"type":"function_call_output","call_id":"a","output":[
+                    {"type":"input_text","text":"keep"},
+                    {"type":"encrypted_content","encrypted_content":"unreadable"}]},
+                {"type":"custom_tool_call_output","call_id":"b","output":[
+                    {"type":"encrypted_content","encrypted_content":"unreadable"}]},
+                {"type":"function_call_output","call_id":"c","output":"keep"}
+            ]});
+        let mut settings = session_header_settings(RelayProtocol::Responses, format!("http://{address}/v1"));
+        settings.relay_profiles[0].omit_encrypted_tool_output = enabled;
+        assert_eq!(settings.relay_profiles[0].request_compatibility_enabled(), enabled);
+        let result = open_responses_proxy_request_with_settings(&request.to_string(), settings).await.unwrap();
+        assert_eq!(result.status_code, 200);
+        let (_, sent) = upstream.await.unwrap();
+        if enabled {
+            request["include"] = json!(["reasoning.encrypted_content"]);
+            for (i, j) in [(1, 1), (2, 0)] {
+                let part = &sent["input"][i]["output"][j];
+                assert_eq!(part["type"], "input_text");
+                assert!(part.get("encrypted_content").is_none());
+                assert!(!part.to_string().contains("unreadable"));
+                request["input"][i]["output"][j] = part.clone();
+            }
+        }
+        assert_eq!(sent, request);
+    }
+}
+
+#[tokio::test]
 async fn responses_upstream_preserves_encrypted_agent_content() {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await

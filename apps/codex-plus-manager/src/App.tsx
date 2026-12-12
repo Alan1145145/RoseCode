@@ -676,6 +676,7 @@ export type RelayProfile = {
   localCompactionPromptAtEnd?: boolean;
   trustUpstreamCatalogLite?: boolean;
   strictResponsesReasoning?: boolean;
+  omitEncryptedToolOutput?: boolean;
   /** #228：转发前移除托管生图工具（image_generation），默认关闭。 */
   stripImageGenerationTool?: boolean;
   /** #2870：转发前移除 Responses 图片 `detail`，默认关闭。 */
@@ -12939,6 +12940,7 @@ function RelayProfileEditor({
     profile.localCompactionPromptAtEnd === true,
     profile.trustUpstreamCatalogLite === true,
     profile.strictResponsesReasoning === true,
+    profile.omitEncryptedToolOutput === true,
     profile.stripImageGenerationTool === true,
     profile.stripResponsesImageDetail === true,
     profile.disableToolSearch === true,
@@ -14520,6 +14522,10 @@ function RelayProfileEditor({
                   </label>
                 ) : null}
                 {showApiFields && profile.protocol === "responses" ? <>
+                  <label className="switch-row compact relay-switch-row">
+                    <input type="checkbox" checked={profile.omitEncryptedToolOutput === true} onChange={(event) => updateDraft({ omitEncryptedToolOutput: event.currentTarget.checked })} />
+                    <span><strong>{t("兼容加密工具输出")}</strong><small>{t("仅在出现 Encrypted function output 报错时开启。通过本地代理将加密工具结果替换为不可用提示，模型将看不到这些结果。保留本地历史，需保持 RoseCode 运行。")}</small></span><ToggleVisual />
+                  </label>
                   <label className="switch-row compact relay-switch-row">
                     <input type="checkbox" checked={profile.trustUpstreamCatalogLite === true} onChange={(event) => updateDraft({ trustUpstreamCatalogLite: event.currentTarget.checked })} />
                     <span><strong>{t("保留外部目录的 Lite 声明")}</strong><small>{t("仅在已确认上游支持时启用；保留每个模型的显式声明，不会为全部模型开启 Lite。")}</small></span><ToggleVisual />
@@ -19085,6 +19091,7 @@ function normalizeRelayProfile(profile: RelayProfile, defaultContextSelection = 
     localCompactionPromptAtEnd: profile.localCompactionPromptAtEnd === true,
     trustUpstreamCatalogLite: profile.trustUpstreamCatalogLite === true,
     strictResponsesReasoning: profile.strictResponsesReasoning === true,
+    omitEncryptedToolOutput: profile.omitEncryptedToolOutput === true,
     stripImageGenerationTool: profile.stripImageGenerationTool === true,
     stripResponsesImageDetail: profile.stripResponsesImageDetail === true,
     disableToolSearch: profile.disableToolSearch === true,
@@ -19364,7 +19371,7 @@ function withGeneratedRelayFiles(profile: RelayProfile): RelayProfile {
 }
 
 function buildRelayConfigToml(
-  profile: Pick<RelayProfile, "id" | "model" | "baseUrl" | "upstreamBaseUrl" | "apiKey" | "protocol" | "sessionProvider" | "relayMode" | "officialMixApiKey" | "webSearchHistoryCompat" | "localCompactionPromptAtEnd" | "strictResponsesReasoning" | "stripImageGenerationTool" | "stripResponsesImageDetail" | "pureApiImageGeneration" | "modelMetadata">,
+  profile: Pick<RelayProfile, "id" | "model" | "baseUrl" | "upstreamBaseUrl" | "apiKey" | "protocol" | "sessionProvider" | "relayMode" | "officialMixApiKey" | "webSearchHistoryCompat" | "localCompactionPromptAtEnd" | "strictResponsesReasoning" | "omitEncryptedToolOutput" | "stripImageGenerationTool" | "stripResponsesImageDetail" | "pureApiImageGeneration" | "modelMetadata">,
   options: { includeBearerToken: boolean; requiresOpenAiAuth?: boolean },
 ): string {
   const searchHistoryCompat = profile.webSearchHistoryCompat === true
@@ -19526,7 +19533,7 @@ function applyRelayProfilePatchToFiles(
   if ("upstreamBaseUrl" in patch) {
     next.baseUrl = patch.upstreamBaseUrl || "";
   }
-  if ("baseUrl" in patch || "upstreamBaseUrl" in patch || "protocol" in patch || "modelRoutes" in patch || "webSearchHistoryCompat" in patch || "localCompactionPromptAtEnd" in patch || "strictResponsesReasoning" in patch || "stripImageGenerationTool" in patch || "stripResponsesImageDetail" in patch || "pureApiImageGeneration" in patch || "modelMetadata" in patch) {
+  if ("baseUrl" in patch || "upstreamBaseUrl" in patch || "protocol" in patch || "modelRoutes" in patch || "webSearchHistoryCompat" in patch || "localCompactionPromptAtEnd" in patch || "strictResponsesReasoning" in patch || "omitEncryptedToolOutput" in patch || "stripImageGenerationTool" in patch || "stripResponsesImageDetail" in patch || "pureApiImageGeneration" in patch || "modelMetadata" in patch) {
     const searchHistoryCompat = next.webSearchHistoryCompat === true
       && next.protocol === "responses"
       && next.relayMode !== "aggregate"

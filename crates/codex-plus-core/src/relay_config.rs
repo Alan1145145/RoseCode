@@ -4507,7 +4507,11 @@ fn apply_model_catalog_to_config_with_live_policy(
             if !model_list.trim().is_empty()
                 && matches!(profile.relay_mode, RelayMode::PureApi | RelayMode::MixedApi)
                 && profile.protocol == RelayProtocol::Responses
-                && effective_provider_base_url(&config_text)
+                && (if profile.omit_encrypted_tool_output {
+                    Some(relay_profile_base_url(profile))
+                } else {
+                    effective_provider_base_url(&config_text)
+                })
                     .and_then(|base| reqwest::Url::parse(base.trim()).ok())
                     .is_some_and(|url| url.host_str() == Some("whiteroseai.org")) =>
         {

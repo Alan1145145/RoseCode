@@ -16,6 +16,7 @@ export type RelayModelRouteProfile = {
   webSearchHistoryCompat?: boolean;
   localCompactionPromptAtEnd?: boolean;
   strictResponsesReasoning?: boolean;
+  omitEncryptedToolOutput?: boolean;
   stripImageGenerationTool?: boolean;
   stripResponsesImageDetail?: boolean;
   pureApiImageGeneration?: boolean;
@@ -158,9 +159,9 @@ export function settingsRequireLocalHelper(settings: RelayModelRouteSettings): b
     );
 }
 
-export function requestCompatibilityEnabled(profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "strictResponsesReasoning" | "modelMetadata">): boolean {
+export function requestCompatibilityEnabled(profile: Pick<RelayModelRouteProfile, "protocol" | "relayMode" | "officialMixApiKey" | "strictResponsesReasoning" | "omitEncryptedToolOutput" | "modelMetadata">): boolean {
   if (profile.relayMode === "official" && !profile.officialMixApiKey) return false;
-  if (profile.protocol === "responses" && profile.strictResponsesReasoning === true) return true;
+  if (profile.protocol === "responses" && (profile.strictResponsesReasoning === true || profile.omitEncryptedToolOutput === true)) return true;
   if (!profile.modelMetadata?.includes("codex_plus_reasoning_parameters")) return false;
   try {
     const map: unknown = JSON.parse(profile.modelMetadata);

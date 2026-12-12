@@ -17,6 +17,10 @@ test("reasoning modes retain level drafts, round trip and require the helper onl
   const profile = { id: "p", name: "p", protocol: "responses" as const, relayMode: "pureApi" as const, officialMixApiKey: false, modelMetadata: original, apiKey: "fixture-only", baseUrl: "https://example.test" };
   const settings = { activeRelayId: "p", relayProfilesEnabled: true, enhancementsEnabled: false, relayProfiles: [profile] };
   assert.equal(settingsRequireLocalHelper(settings), false);
+  const compat = { ...profile, omitEncryptedToolOutput: true };
+  assert.equal(settingsRequireLocalHelper({ ...settings, relayProfiles: [compat] }), true);
+  assert.equal(requestCompatibilityEnabled({ ...compat, relayMode: "official" }), false);
+  assert.equal(requestCompatibilityEnabled({ ...compat, protocol: "chatCompletions" }), false);
   assert.equal(settingsRequireLocalHelper({ ...settings, relayProfiles: [{ ...profile, modelMetadata: omitted }] }), true);
   assert.equal(requestCompatibilityEnabled({ ...profile, strictResponsesReasoning: true }), true);
   assert.equal(requestCompatibilityEnabled({ ...profile, relayMode: "official", strictResponsesReasoning: true }), false);

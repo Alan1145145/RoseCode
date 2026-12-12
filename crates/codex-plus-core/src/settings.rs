@@ -275,6 +275,9 @@ pub struct RelayProfile {
     /// 明确选择严格 Responses 历史契约；默认不改写历史。
     #[serde(default, skip_serializing_if = "is_false")]
     pub strict_responses_reasoning: bool,
+    /// 仅在转发时替换无法跨上游回放的加密工具结果，不改本地会话。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub omit_encrypted_tool_output: bool,
     /// 转发前从请求的 tools 里移除托管生图工具（`image_generation`）及指向它的 tool_choice。
     /// Codex App 会固定带上这个工具，不支持生图的第三方 Responses 上游会整条请求报 403（#228）。
     #[serde(default, skip_serializing_if = "is_false")]
@@ -509,6 +512,7 @@ impl Default for RelayProfile {
             local_compaction_prompt_at_end: false,
             trust_upstream_catalog_lite: false,
             strict_responses_reasoning: false,
+            omit_encrypted_tool_output: false,
             strip_image_generation_tool: false,
             strip_responses_image_detail: false,
             disable_tool_search: false,
@@ -610,7 +614,9 @@ impl RelayProfile {
         if self.relay_mode == RelayMode::Official && !self.official_mix_api_key {
             return false;
         }
-        if self.protocol == RelayProtocol::Responses && self.strict_responses_reasoning {
+        if self.protocol == RelayProtocol::Responses
+            && (self.strict_responses_reasoning || self.omit_encrypted_tool_output)
+        {
             return true;
         }
         if !self.model_metadata.contains("codex_plus_reasoning_parameters") {
@@ -1808,6 +1814,7 @@ impl BackendSettings {
                 local_compaction_prompt_at_end: false,
                 trust_upstream_catalog_lite: false,
                 strict_responses_reasoning: false,
+                omit_encrypted_tool_output: false,
                 strip_image_generation_tool: false,
                 strip_responses_image_detail: false,
                 disable_tool_search: false,
@@ -1883,6 +1890,7 @@ impl BackendSettings {
             local_compaction_prompt_at_end: false,
             trust_upstream_catalog_lite: false,
             strict_responses_reasoning: false,
+            omit_encrypted_tool_output: false,
             strip_image_generation_tool: false,
             strip_responses_image_detail: false,
             disable_tool_search: false,
@@ -3650,6 +3658,7 @@ pub(crate) const RELAY_PROFILE_KNOWN_FIELDS: &[&str] = &[
     "localCompactionPromptAtEnd",
     "trustUpstreamCatalogLite",
     "strictResponsesReasoning",
+    "omitEncryptedToolOutput",
     "stripImageGenerationTool",
     "autoReviewModel",
     "anthropicAuthHeader",

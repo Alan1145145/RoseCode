@@ -3962,6 +3962,13 @@ async fn open_responses_proxy_request_once(
         {
             tidy_kimi_include(&mut upstream_body);
         }
+        if wire_api == UpstreamWireApi::Responses
+            && relay.omit_encrypted_tool_output
+            && matches!(relay.relay_mode, crate::settings::RelayMode::PureApi | crate::settings::RelayMode::MixedApi)
+        {
+            tidy_kimi_include(&mut upstream_body);
+            omit_encrypted_tool_output(&mut upstream_body);
+        }
         if local_exec_adapted
             && wire_api == UpstreamWireApi::Responses
             && !xai_upstream
@@ -5211,6 +5218,25 @@ fn upstream_rejects_custom_tools(relay: &crate::settings::RelayProfile) -> bool 
                 .iter()
                 .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
         })
+}
+
+// 只替换工具结果中的密文，保留调用配对、普通文本、图片和独立的推理历史。
+fn omit_encrypted_tool_output(body: &mut Value) {
+    let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for item in items {
+        if !matches!(item["type"].as_str(), Some("function_call_output" | "custom_tool_call_output")) {
+            continue;
+        }
+        if let Some(parts) = item.get_mut("output").and_then(Value::as_array_mut) {
+            for part in parts {
+                if part["type"] == "encrypted_content" {
+                    *part = json!({"type":"input_text","text":"[Encrypted tool output unavailable. Do not assume success.]"});
+                }
+            }
+        }
+    }
 }
 
 /// Kimi 官方 Responses 的 `include` 只认 `reasoning.encrypted_content`（#3026）：

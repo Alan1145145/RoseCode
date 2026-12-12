@@ -314,6 +314,7 @@ pub fn relay_profile_from_ccs(
         local_compaction_prompt_at_end: false,
         trust_upstream_catalog_lite: false,
         strict_responses_reasoning: false,
+        omit_encrypted_tool_output: false,
         strip_image_generation_tool: false,
         strip_responses_image_detail: false,
         disable_tool_search: false,
