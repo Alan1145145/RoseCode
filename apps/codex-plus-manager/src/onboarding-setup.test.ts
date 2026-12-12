@@ -215,6 +215,22 @@ function openProbe(f: ReturnType<typeof harness>) {
   return probeDialog(f.render());
 }
 
+test("未启用网关的 Codex 从入门清单直接进入直连页", async () => {
+  const f = harness();
+  const data = fixture();
+  data.agents[0].enabled = false;
+  assert.ok(data.gateway.bindings.codex);
+  data.gateway.bindings.codex.enabled = false;
+  f.render();
+  f.requests[0].result.resolve(data);
+  await flush();
+  const tree = f.render();
+  button(tree, "Codex 直连").props.onClick();
+  assert.deepEqual(f.navigation, [{ target: "relay", agent: "codex" }]);
+  assert.doesNotMatch(text(tree), /测试模型请求/);
+  f.unmount();
+});
+
 test("入门配置读取失败可重试，失败或缺失数据不算已配置", async () => {
   for (const response of ["throw", { status: "failed" }, { status: "ok", pool: [], agents: [] }]) {
     const f = harness();

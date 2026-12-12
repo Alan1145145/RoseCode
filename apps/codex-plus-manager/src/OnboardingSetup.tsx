@@ -15,7 +15,7 @@ import { probeMatches, setupGatewayState } from "./onboarding-setup-model";
 import { t, tf } from "./i18n";
 import "./OnboardingSetup.css";
 
-type Destination = "gateway" | "gatewayProviders" | "agentSettings" | "enhance" | "userScripts" | "claude" | "overview";
+type Destination = "relay" | "gateway" | "gatewayProviders" | "agentSettings" | "enhance" | "userScripts" | "claude" | "overview";
 type ClaudeSetupStatus = {
   status: string; message: string; supported: boolean; sourceApp: string;
   prepared: boolean; needsRebuild: boolean; nodeAvailable: boolean;
@@ -25,7 +25,7 @@ type VerifiedProbe = { fingerprint: string; candidateId: string; ok: boolean };
 
 export function OnboardingSetup({
   focus, codexInstalled, codexRunning, launchPending, codexEnhancementsEnabled,
-  notify, onChangeMode, onDismiss, onTour, onNavigate, onCheckCodex, onLaunch, defaultExpanded = true,
+  notify, onChangeMode, onDismiss, onTour, onNavigate, onCheckCodex, onLaunch, defaultExpanded = true, codexProviderReady,
 }: {
   focus: AgentFocus;
   codexInstalled: boolean | null;
@@ -38,6 +38,7 @@ export function OnboardingSetup({
   onTour: () => void;
   onNavigate: (target: Destination, agent?: string) => void;
   onCheckCodex: () => Promise<boolean>;
+  codexProviderReady: boolean;
   onLaunch: () => Promise<boolean>;
   /** 放在侧栏底部时默认收成一张进度卡，点开再展开清单。 */
   defaultExpanded?: boolean;
@@ -147,8 +148,10 @@ export function OnboardingSetup({
   const enhancementReady = agentId === "codex" ? codexInstalled === true && codexEnhancementsEnabled : claudeReady;
   const enhancementKey = JSON.stringify([agentId, codexInstalled, codexEnhancementsEnabled, claudeReady]);
   const enhancementChecked = enhancementReady && checkedEnhancement === enhancementKey;
-  const configured = enhance ? enhancementReady : gateway.bindingReady && !loadError;
-  const ready = enhance ? enhancementChecked : configured && tested;
+  const direct = !enhance && agentId === "codex" && !loadError && payload !== null
+    && !payload.agents.some((agent) => agent.agent === "codex" && agent.enabled);
+  const configured = enhance ? enhancementReady : direct ? codexProviderReady : gateway.bindingReady && !loadError;
+  const ready = enhance ? enhancementChecked : configured && (direct ? codexInstalled === true : tested);
   const run = makeRun(setBusy, publishGatewayPayload, notify);
   const changeAgent = (next: string) => {
     checkSequence.current += 1;
@@ -232,7 +235,7 @@ export function OnboardingSetup({
               <circle cx="8" cy="8" fill="none" r="6" strokeDasharray={`${(doneSteps / 3) * 37.7} 37.7`} strokeLinecap="round" strokeWidth="2" transform="rotate(-90 8 8)" />
             </svg>
           </span>
-          <span>{ready ? t("已验证，可以开始") : configured ? t("下一步：验证并开始") : t("下一步：完成配置")}</span>
+          <span>{direct ? t("Codex 直连") : ready ? t("已验证，可以开始") : configured ? t("下一步：验证并开始") : t("下一步：完成配置")}</span>
         </div>
         <div className="setup-tools">
           <button aria-label={t("查看界面导览")} title={t("查看界面导览")} onClick={onTour} type="button"><CircleHelp size={15} /></button>
@@ -242,8 +245,8 @@ export function OnboardingSetup({
       </header>
       {/* 收起时：一个按钮直达下一步（参照 Cursor 侧栏的 Getting Started）。都验证过就直接完成。 */}
       {!expanded ? (
-        <button className="setup-next" disabled={launchPending} onClick={() => (ready ? void finish() : setExpanded(true))} type="button">
-          {ready ? (agentId === "codex" ? t("启动 Codex 并完成") : t("完成配置")) : configured ? t("验证并开始") : enhance ? t("完成增强配置") : t("添加供应商并接入")}
+        <button className="setup-next" disabled={launchPending} onClick={() => (ready ? void finish() : direct && !configured ? onNavigate("relay", "codex") : setExpanded(true))} type="button">
+          {ready ? (agentId === "codex" ? t("启动 Codex 并完成") : t("完成配置")) : direct ? t("Codex 直连") : configured ? t("验证并开始") : enhance ? t("完成增强配置") : t("添加供应商并接入")}
         </button>
       ) : null}
       {expanded ? (
@@ -263,7 +266,12 @@ export function OnboardingSetup({
             <span className="setup-number" data-done={configured}>{configured ? <Check size={14} /> : "2"}</span>
             <div className="setup-step-content">
               <strong>{t("完成必要配置")}</strong>
-              {enhance ? (
+              {direct ? (
+                <div className="setup-actions">
+                  <Button onClick={() => onNavigate("relay", "codex")} size="sm" variant="secondary">{t("Codex 直连")}<ArrowRight size={13} /></Button>
+                  <Button onClick={() => onNavigate("gateway")} size="sm" variant="ghost">{t("经网关")}</Button>
+                </div>
+              ) : enhance ? (
                 <>
                   <p>{enhancementReady ? t("应用与增强配置已就绪。") : t("确认目标应用已安装，并启用所需增强或拓展。")}</p>
                   <div className="setup-actions">
@@ -289,8 +297,8 @@ export function OnboardingSetup({
           <div className="setup-step">
             <span className="setup-number" data-done={ready}>{ready ? <Check size={14} /> : "3"}</span>
             <div className="setup-step-content">
-              <strong>{t("验证并开始")}</strong>
-              {enhance ? (
+              <strong>{direct ? t("启动 Codex") : t("验证并开始")}</strong>
+              {direct ? null : enhance ? (
                 <Button disabled={checking || launchPending} onClick={() => void checkEnhancement()} size="sm" variant="secondary">{checking ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}{t("检查安装与配置")}</Button>
               ) : (
                 <>

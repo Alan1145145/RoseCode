@@ -1451,7 +1451,7 @@ const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string
   // 概览在两个工具下都可见：它承载共用的置顶推荐位，以及各自的状态。
   { id: "overview", get label() { return t("概览"); }, icon: LayoutDashboard },
   // 「Codex 连接」：连接方式（经网关 / 直连）+ 直连供应商 + 高级；原「旧版供应商配置」「旧版代理设置」合成这一页。
-  { id: "relay", get label() { return t("连接与供应商"); }, icon: Cable, tool: "codex" },
+  { id: "relay", get label() { return t("Codex 直连"); }, icon: Cable, tool: "codex" },
   { id: "multiLaunch", get label() { return t("多开"); }, icon: Layers3, tool: "codex" },
   // 增强针对的是 Claude Desktop（汉化、Cowork 时限等），名字写明，免得和 Claude Code 命令行的概览混在一起（#2913）。
   { id: "claude", get label() { return t("Desktop 增强"); }, icon: Languages, tool: "claude" },
@@ -1478,7 +1478,7 @@ const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string
   // 网关：任意 Agent 经 RoseCode 接入任意供应商，与具体 Agent 无关，是应用级页面。
   { id: "hub", get label() { return t("总览"); }, icon: Waypoints },
   // 先有供应商，再接 Agent；路由是进阶设置，放在 Agent 接入之后。
-  { id: "gatewayProviders", get label() { return t("供应商池"); }, icon: Server },
+  { id: "gatewayProviders", get label() { return t("网关供应商池"); }, icon: Server },
   { id: "gateway", get label() { return t("Agent 接入"); }, icon: Plug },
   { id: "gatewayRouting", get label() { return t("路由"); }, icon: Split },
   { id: "gatewayUsage", get label() { return t("用量"); }, icon: BarChart3 },
@@ -5187,6 +5187,9 @@ export function App() {
   // 入门清单放在侧栏底部（参照 Cursor 的 Getting Started 卡片）：平时收成一张进度卡，点开在上方展开清单。
   const setupCard = setupOpen && !agentFocusOpen && !agentFocusChecking ? (
           <OnboardingSetup
+            codexProviderReady={Boolean(settings?.settings.relayProfilesEnabled && settings.settings.relayProfiles.some((profile) =>
+              profile.id === settings.settings.activeRelayId && profile.id !== CODEX_GATEWAY_RELAY_ID && profile.relayMode !== "official"
+            ))}
             focus={agentFocus}
             codexInstalled={overview ? overview.codex_app.status === "found" : null}
             codexRunning={codexAppRunning}
@@ -7888,12 +7891,11 @@ function RelayScreen({
   const [providerCatalogOpen, setProviderCatalogOpen] = useState(false);
   // 目录页的搜索词放在这里：从模板进入编辑页再返回时，目录页会重新挂载，搜索不能丢。
   const [providerCatalogQuery, setProviderCatalogQuery] = useState("");
-  // 进入时停在当前供应商所在的分区；找不到当前供应商时，没有直连项就展示协议转换分区。
+  // 保留当前供应商所在分区；新配置默认直连。
   const initialProviderView = (): ProviderViewKind => {
     const active = normalized.relayProfiles.find((profile) => profile.id === normalized.activeRelayId);
     if (active) return relayProviderView(active);
-    const views = normalized.relayProfiles.map(relayProviderView);
-    return !views.includes("direct") && views.includes("routing") ? "routing" : "direct";
+    return "direct";
   };
   const [providerView, setProviderView] = useState<ProviderViewKind>(initialProviderView);
   const [newAggregateMode, setNewAggregateMode] = useState<AggregateMode | null>(null);
@@ -8142,7 +8144,7 @@ function RelayScreen({
     <div className="mg-page relay-management-page cx-page cx-codex-connection-page">
       <PageHeader
         icon={<KeyRound className="h-5 w-5" />}
-        title={t("连接与供应商")}
+        title={t("Codex 直连")}
         actions={(
           <>
             {/* 「从第三方导入」接管期间也保留（#2801）：导入只写直连供应商列表、不动 Codex 配置，
@@ -8586,7 +8588,7 @@ function CodexMultiLaunchScreen({
         </CxCard>
         {/* #2754：新版的 API 多加在「供应商池」，多开却只读旧版供应商配置；添加入口直接说明这一点。 */}
         <CxAddRow
-          detail={t("多开用「连接与供应商」里的直连供应商；供应商池（网关）里的不在这里")}
+          detail={t("多开仅使用「Codex 直连」里的供应商")}
           onClick={onOpenRelay}
           title={t("导入或添加供应商")}
         />
@@ -11322,7 +11324,7 @@ function HomeScreen({
     { route: "userScripts", label: t("万物皆拓展"), detail: t("给 Codex、Claude 加功能的脚本"), icon: Blocks },
     { route: "context", label: t("MCP 与 Skills"), detail: t("一处管理所有 Agent 的 MCP 和 Skill"), icon: Network },
     { route: "sessions", label: t("会话"), detail: t("找回、继续各 Agent 的本地会话"), icon: MessagesSquare },
-    { route: "gatewayProviders", label: t("供应商池"), detail: t("添加 Key，一个 Agent 同时用多家"), icon: Server },
+    { route: "relay", label: t("Codex 直连"), detail: t("管理 API 供应商、协议、Key 与配置文件"), icon: Cable },
     { route: "gatewayUsage", label: t("用量"), detail: t("调用次数、Token 与费用"), icon: BarChart3 },
     { route: "settings", label: t("设置"), detail: t("主题、更新、日志与诊断"), icon: Settings },
   ];
@@ -11392,7 +11394,7 @@ function HomeScreen({
       </CxSection>
       </div>
       <aside className="rose-home-aside">
-      {enhanceOnly ? null : <ConnectionGuide gateway={gateway} connected={connected.size} onProviders={() => onNavigate("gatewayProviders")} onAgents={() => onNavigate("gateway")} />}
+      {enhanceOnly ? null : <ConnectionGuide gateway={gateway} connected={connected.size} onDirect={() => onNavigate("relay")} onProviders={() => onNavigate("gatewayProviders")} onAgents={() => onNavigate("gateway")} />}
 
       {heroes.length ? (
         <CxSection title={t("精选推荐")}>
@@ -17629,7 +17631,7 @@ function AppSidebar({
   ];
   const gatewayEntries: SideEntry[] = [
     { key: "hub", route: "hub", label: t("总览"), icon: Waypoints, match: ["hub"], tour: "hub" },
-    { key: "providers", route: "gatewayProviders", label: t("供应商池"), icon: Server, match: ["gatewayProviders"], tour: "nav-gatewayProviders" },
+    { key: "providers", route: "gatewayProviders", label: t("网关供应商池"), icon: Server, match: ["gatewayProviders"], tour: "nav-gatewayProviders" },
     { key: "gateway", route: "gateway", label: soloAgent ? tf("{0} 接入", [agentName(soloAgent)]) : t("Agent 接入"), icon: Plug, match: ["gateway"], tour: "nav-gateway" },
     { key: "routing", route: "gatewayRouting", label: t("路由"), icon: Split, match: ["gatewayRouting"] },
     { key: "usage", route: "gatewayUsage", label: t("用量"), icon: BarChart3, match: ["gatewayUsage", "requestLog"] },
@@ -20122,7 +20124,7 @@ function createRelayProfile(settings: BackendSettings): RelayProfile {
     upstreamBaseUrl: defaultSettings.relayBaseUrl,
     apiKey: "",
     protocol: "responses" as RelayProtocol,
-    relayMode: "official" as RelayMode,
+    relayMode: "pureApi" as RelayMode,
     sessionProvider: "custom" as RelaySessionProvider,
     officialMixApiKey: false,
     hideOfficialUsageAlert: false,

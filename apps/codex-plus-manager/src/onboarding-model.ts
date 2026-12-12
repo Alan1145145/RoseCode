@@ -21,7 +21,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "welcome",
     title: "欢迎使用 RoseCode",
-    body: "RoseCode 给 Codex、Claude Code 等 Agent 加上拓展和增强，并让它们经同一个本地网关接入任意供应商。花半分钟认识一下侧栏。",
+    body: "Codex 默认直连供应商。需要多个 Agent 共用供应商时，可选用网关。",
   },
   {
     id: "management",
@@ -38,20 +38,20 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "providers",
     target: "nav-gatewayProviders",
-    title: "第一步：添加供应商",
+    title: "可选：网关供应商池",
     body: "把 API Key 或 ChatGPT、Copilot 等订阅加进供应商池，所有 Agent 共用这一个池子。",
   },
   {
     id: "agents-connect",
     target: "nav-gateway",
-    title: "第二步：接入 Agent",
+    title: "可选：接入网关",
     body: "给 Agent 选一个默认模型、打开接入开关；供应商池里的模型就会出现在它自己的模型列表里。",
   },
   {
     id: "agents",
     target: "agents",
     title: "Agent 增强",
-    body: "每个 Agent 一行，点开后它的页面列在下面：概览、连接与供应商、内置拓展、皮肤……Codex 行的播放键可以启动或停止 Codex。",
+    body: "在「Codex 直连」中添加供应商。Codex 行的播放键可以启动或停止 Codex。",
   },
   {
     id: "palette",
@@ -76,15 +76,15 @@ export function tourSteps(soloName: string | null, enhanceOnly = false): TourSte
   if (!soloName) return TOUR_STEPS;
   const override: Record<string, Partial<Pick<TourStep, "title" | "body">>> = {
     welcome: {
-      body: "RoseCode 给 {0} 加上拓展和增强，并让它经本地网关接入任意供应商。花半分钟认识一下侧栏。",
+      body: "{0} 默认直连供应商，也可以手动启用网关。",
     },
     "agents-connect": {
-      title: "第二步：让 {0} 走网关",
+      title: "可选：让 {0} 走网关",
       body: "打开 {0} 的网关开关并选一个默认模型；供应商池里的模型就会出现在 {0} 自己的模型列表里。",
     },
     agents: {
       title: "{0} 的页面",
-      body: "点开 {0} 后它的页面列在下面：概览、连接与供应商、内置拓展、皮肤……其他 Agent 的入口可在设置里切到「全部功能」后显示。",
+      body: "点开 {0}，在「Codex 直连」中添加供应商。",
     },
   };
   return TOUR_STEPS.map((step) => (override[step.id] ? { ...step, ...override[step.id], args: [soloName], plainTitle: !override[step.id].title } : step));

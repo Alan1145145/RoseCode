@@ -79,7 +79,10 @@ test("Agent 一行一个始终可见（与设计图一致）；点开 Agent 后�
   assert.doesNotMatch(sections, /"agentSettings"|"relayEnvironment"/);
   assert.match(text, /const settingsModeRoutes = new Set<Route>\(\["settings", "about", "agentSettings", "maintenance", "gatewaySettings",/);
   assert.doesNotMatch(text, /key: "codexConnection"|key: "legacyProxy"|key: "legacyRelay"/);
-  assert.match(text, /id: "relay", get label\(\) \{ return t\("连接与供应商"\); \}/);
+  assert.match(text, /id: "relay", get label\(\) \{ return t\("Codex 直连"\); \}/);
+  assert.match(functionSource("AppSidebar"), /route: "gatewayProviders", label: t\("网关供应商池"\)/);
+  assert.match(functionSource("HomeScreen"), /onDirect=\{\(\) => onNavigate\("relay"\)\}/);
+  assert.match(functionSource("createRelayProfile"), /protocol: "responses" as RelayProtocol,\s*relayMode: "pureApi"/);
   // 内容区顶部不再画 Agent 页签。
   assert.doesNotMatch(functionSource("App"), /<AgentPageTabs\b/);
 });
