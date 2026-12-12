@@ -669,6 +669,7 @@ pub fn run() {
             commands::switch_relay_profile,
             commands::apply_relay_injection,
             commands::apply_pure_api_injection,
+            commands::rebuild_codex_connection,
             commands::clear_relay_injection,
             manager_exit_app,
             manager_hide_to_tray,

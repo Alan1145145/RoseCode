@@ -1049,6 +1049,38 @@ fn openai_session_provider_rejects_chat_completions() {
 }
 
 #[test]
+fn rebuild_connection_backs_up_live_files_and_removes_conflicting_auth() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let live = home.join("config.toml");
+    std::fs::write(&live, "model = 'old'\n").unwrap();
+    let mut profile = RelayProfile {
+        id: "saved".into(),
+        relay_mode: RelayMode::PureApi,
+        protocol: RelayProtocol::Responses,
+        config_contents: r#"model_provider = "custom"
+profile = "legacy"
+[model_providers.custom]
+name = "custom"
+base_url = "https://example.test/v1"
+env_key = "OLD_KEY"
+env_key_instructions = "old"
+"#.into(),
+        ..RelayProfile::default()
+    };
+    let rebuild = codex_plus_core::relay_config::rebuild_codex_connection;
+    assert!(rebuild(home, &profile, "").is_err());
+    assert_eq!(std::fs::read_to_string(&live).unwrap(), "model = 'old'\n");
+    profile.auth_contents = r#"{"OPENAI_API_KEY":"test-only"}"#.into();
+    let result = rebuild(home, &profile, "").unwrap();
+    let backup = std::path::PathBuf::from(result.backup_path.unwrap());
+    assert_eq!(std::fs::read_to_string(backup.join("config.toml")).unwrap(), "model = 'old'\n");
+    let text = std::fs::read_to_string(live).unwrap();
+    assert!(!text.contains("env_key") && !text.contains("legacy"));
+    assert!(text.contains("experimental_bearer_token") && text.contains("https://example.test/v1"));
+}
+
+#[test]
 fn roseai_direct_checks_config_before_replacing_live_files() {
     let temp = tempfile::tempdir().unwrap();
     let profile = RelayProfile {

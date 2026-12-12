@@ -11585,7 +11585,7 @@
     const activeProfiles = profiles.filter((entry) => entry?.id === settings?.activeRelayId);
     return JSON.stringify([settings?.relayProfilesEnabled, settings?.activeRelayId,
       settings?.activeAggregateRelayId, settings?.activeRelayCodexProvider, settings?.modelCatalogSourceIdentity,
-      activeProfiles.map((entry) => [entry.relayMode, entry.protocol])]);
+      activeProfiles.map((entry) => [entry.relayMode, entry.protocol, !!entry.officialMixApiKey])]);
   }
 
   function codexModelSettingsKey(settings) {
@@ -11992,8 +11992,10 @@
   function codexPureApiAllowedModelSet(hostId) {
     if (hostId !== "local") return null;
     const profile = codexModelCatalogActiveProfile();
+    const apiTransport = profile?.relayMode === "pureApi" || profile?.relayMode === "mixedApi"
+      || (profile?.relayMode === "official" && profile.officialMixApiKey === true);
     if (!codexPlusModelUnlockEnabled() || !codexPlusBackendSettingsLoaded
-        || profile?.relayMode !== "pureApi" || codexModelCatalog.status !== "ok") return null;
+        || !apiTransport || codexModelCatalog.status !== "ok") return null;
     const names = codexPlusModelNames();
     return codexModelCatalogBelongsToProfile(profile) && names.length ? new Set(names) : null;
   }

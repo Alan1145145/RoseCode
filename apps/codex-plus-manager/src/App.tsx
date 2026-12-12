@@ -34,6 +34,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   Camera,
   CircleHelp,
@@ -6550,6 +6551,27 @@ function featuredAds(ads: AdsResult | null): AdItem[] {
   return sourceAds.filter((ad) => !isExpiredAd(ad));
 }
 
+function CodexGuideButton() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { CxRow } = AgentCx;
+  return <>
+    <button className="cx-secondary" type="button" onClick={() => dialog.current?.showModal()}><BookOpen />{t("接入教程")}</button>
+    <dialog className="modal-card update-dialog" ref={dialog} aria-label={t("接入教程")}>
+      <div className="modal-head">
+        <h2>{t("Windows 直连教程与常见问题")}</h2>
+        <button type="button" className="toast-close" aria-label={t("关闭")} onClick={() => dialog.current?.close()}><X /></button>
+      </div>
+      <div className="update-dialog-body">
+        <CxRow title={t("1. 准备 Codex")} detail={t("桌面版先安装并打开一次。仅使用命令行时，安装 Node.js LTS，在 PowerShell 运行 npm install -g @openai/codex，再用 codex --version 确认安装。")} />
+        <CxRow title={t("2. 添加 RoseAI · Responses")} detail={t("若当前经网关，先断开并确认还原。选择「添加供应商」中的 RoseAI · Responses，填入自己的 API Key。基础地址为 https://whiteroseai.org/v1，不要追加 /responses。")} />
+        <CxRow title={t("3. 选择模型并验证")} detail={t("获取模型列表，选择当前 Key 分组支持的原始模型 ID。保存并切换到该供应商，完全退出并重启 Codex，新建对话测试。无需手改 config.toml 或 auth.json。")} />
+        <CxRow title={t("模型没有显示？")} detail={t("先更新 Codex，再核对模型列表和默认模型。若手动指定了 model_catalog_json，请核对目录条目和最低客户端版本。仍不可用时，请管理员检查分组授权与上游模型映射。")} />
+        <CxRow title={t("提示高风险请求？")} detail={t("不要安装破甲脚本或替换系统指令。检查供应商与通用配置中的指令文件和模型目录，恢复可信版本。若仍被拦截，请向客服提供时间、模型和请求 ID，不要发送密钥或完整配置。")} />
+      </div>
+    </dialog>
+  </>;
+}
+
 function OverviewScreen({
   overview,
   activeTool,
@@ -6673,6 +6695,7 @@ function OverviewScreen({
           <CxSection
             aside={
               <span className="overview-health-header-actions">
+                <CodexGuideButton />
                 {healthProblems.length ? <span title={t("概览只展示关键问题，具体配置在对应页面处理")}>{tf("{0} 项需处理", [healthProblems.length])}</span> : null}
                 <button aria-label={t("刷新状态")} className="cx-icon-button" onClick={() => void actions.refreshCurrent()} title={t("刷新状态")} type="button">
                   <RefreshCw aria-hidden="true" />
@@ -7847,6 +7870,33 @@ function PoolLinkControl({ link, profileId }: { link: CodexPoolLink; profileId: 
   );
 }
 
+function RebuildConnectionButton({ profile, actions }: { profile: RelayProfile; actions: Actions }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const rebuild = async () => {
+    setConfirming(false);
+    setBusy(true);
+    try {
+      const backup = await invoke<string | null>("rebuild_codex_connection", { profileId: profile.id });
+      await actions.refreshRelayFiles();
+      await actions.showMessage(t("配置已重写，请重启 Codex"), backup ? tf("备份位置：{0}", [backup]) : t("已创建新配置"), "ok");
+    } catch (error) {
+      await actions.showMessage(t("清理并重写"), stringifyError(error), "failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <>
+    <button type="button" className="cx-secondary" disabled={busy || actions.relaySwitching} onClick={() => setConfirming(true)}>
+      {busy ? <Loader2 className="animate-spin" /> : <RotateCcw />}{t("清理并重写")}
+    </button>
+    {confirming ? createPortal(<ConfirmDialog
+      confirm={{ title: t("清理并重写"), message: tf("先备份 config.toml 和 auth.json，再按已保存的「{0}」重写连接，清除旧配置选择和环境密钥引用。未保存到 RoseCode 的手动修改可能丢失，不删除会话。", [profile.name]), confirmText: t("备份并重写"), cancelText: t("取消") }}
+      onConfirm={() => void rebuild()} onCancel={() => setConfirming(false)}
+    />, document.body) : null}
+  </>;
+}
+
 function RelayScreen({
   settings,
   relayFiles,
@@ -8254,14 +8304,13 @@ function RelayScreen({
         )}
       />
       {connection}
-      <details className="cx-set-disclosure" id="roseai-direct-guide">
-        <summary><BookOpen size={16} />{t("Windows 直连教程与常见问题")}</summary>
-        <CxRow title={t("1. 准备 Codex")} detail={t("桌面版先安装并打开一次。仅使用命令行时，安装 Node.js LTS，在 PowerShell 运行 npm install -g @openai/codex，再用 codex --version 确认安装。")} />
-        <CxRow title={t("2. 添加 RoseAI · Responses")} detail={t("若当前经网关，先断开并确认还原。选择「添加供应商」中的 RoseAI · Responses，填入自己的 API Key。基础地址为 https://whiteroseai.org/v1，不要追加 /responses。")} />
-        <CxRow title={t("3. 选择模型并验证")} detail={t("获取模型列表，选择当前 Key 分组支持的原始模型 ID。保存并切换到该供应商，完全退出并重启 Codex，新建对话测试。无需手改 config.toml 或 auth.json。")} />
-        <CxRow title={t("模型没有显示？")} detail={t("先更新 Codex，再核对模型列表和默认模型。若手动指定了 model_catalog_json，请核对目录条目和最低客户端版本。仍不可用时，请管理员检查分组授权与上游模型映射。")} />
-        <CxRow title={t("提示高风险请求？")} detail={t("不要安装破甲脚本或替换系统指令。检查供应商与通用配置中的指令文件和模型目录，恢复可信版本。若仍被拦截，请向客服提供时间、模型和请求 ID，不要发送密钥或完整配置。")} />
-      </details>
+      <Toolbar>
+        <CodexGuideButton />
+        {normalized.relayProfilesEnabled && !takenOverByGateway && normalized.relayProfiles
+          .filter((profile) => profile.id === normalized.activeRelayId && profile.protocol === "responses" &&
+            (profile.relayMode === "pureApi" || (profile.relayMode === "official" && profile.officialMixApiKey)))
+          .map((profile) => <RebuildConnectionButton key={profile.id} profile={profile} actions={actions} />)}
+      </Toolbar>
       <NativeAuthControl />
       <EnvConflictNotice envConflicts={envConflicts} actions={actions} />
       <SshRemoteLoopbackNotice notice={envConflicts?.sshRemoteLoopback ?? null} />
@@ -17517,6 +17566,7 @@ function AppSidebar({
   /** 设置模式左上角「返回」：回到进设置前的页面。 */
   onExitSettings?: () => void;
 }) {
+  const [moreCodexPages, setMoreCodexPages] = useState(false);
   const gateway = useGatewayPayload(10_000);
   const [settingsQuery, setSettingsQuery] = useState("");
   const [compact, setCompact] = useState(() => {
@@ -17802,9 +17852,12 @@ function AppSidebar({
             const pages = agentTabGroups(navigationSections, routeTool, activeTool)
               .flatMap((entry) => visibleRoutes(focus, entry.routes));
             if (pages.length < 2) return null;
+            const extras: Route[] = ["dreamSkin", "pluginMarket", "weixin", "multiLaunch"];
+            const compact = activeTool === "codex" && pages.some((page) => extras.includes(page));
             return (
               <div className="cx-side-subnav" role="group" aria-label={t("Agent 页面")}>
                 {pages.map((routeId) => {
+                  if (compact && !moreCodexPages && extras.includes(routeId) && route !== routeId) return null;
                   const item = routes.find((candidate) => candidate.id === routeId);
                   if (!item) return null;
                   const PageIcon = item.icon;
@@ -17823,6 +17876,10 @@ function AppSidebar({
                     </button>
                   );
                 })}
+                {compact ? <button type="button" className="cx-side-subitem" aria-expanded={moreCodexPages} onClick={() => setMoreCodexPages((value) => !value)}>
+                  {moreCodexPages ? <ChevronUp className="cx-side-subicon" /> : <MoreHorizontal className="cx-side-subicon" />}
+                  <span>{moreCodexPages ? t("收起") : t("更多功能")}</span>
+                </button> : null}
               </div>
             );
 })() : null}

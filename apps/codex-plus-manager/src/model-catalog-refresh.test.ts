@@ -443,6 +443,17 @@ it("recognizes only a verified local pure API multi-instance catalog when relay 
   assert.deepEqual(result.data.map(entry => entry.model), ["native"]);
 });
 
+it("filters local official + API models without filtering pure official login", async () => {
+  for (const officialMixApiKey of [true, false]) {
+    const r = runtime({}, { relayProfilesEnabled: true, activeRelayId: "gateway",
+      relayProfiles: [{ id: "gateway", relayMode: "official", officialMixApiKey }] });
+    await load(r, ["api/model"]);
+    const result = { data: [{ model: "native" }], nextCursor: null };
+    r.api.patchAppResult("model/list", result, "local", { cursor: null });
+    assert.deepEqual(result.data.map(entry => entry.model), officialMixApiKey ? ["api/model"] : ["native", "api/model"]);
+  }
+});
+
 it("preserves model injection for official multi-instance profiles", async () => {
   const r = runtime({}, { relayProfilesEnabled: false, codexMultiInstance: true,
     activeRelayId: "gateway", relayProfiles: [{ id: "gateway", relayMode: "official" }] });

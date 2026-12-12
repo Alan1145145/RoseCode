@@ -10413,6 +10413,27 @@ fn apply_aggregate_relay_injection_to_home(
 }
 
 #[tauri::command]
+pub fn rebuild_codex_connection(profile_id: String) -> Result<Option<String>, String> {
+    use codex_plus_core::{gateway::store::GatewayStore, tools::ToolId};
+    let _guard = relay_switch_mutex().try_lock().map_err(|_| "正在切换供应商，请稍后重试。")?;
+    let settings = SettingsStore::default().load().map_err(|_| "无法读取已保存的设置。")?;
+    let relay = settings.active_relay_profile();
+    if !settings.relay_profiles_enabled || settings.active_relay_id != profile_id || relay.id != profile_id {
+        return Err("配置切换已关闭或当前供应商已改变，请刷新后重试。".into());
+    }
+    let gateway = GatewayStore::default().load().map_err(|_| "无法确认网关状态。")?;
+    if gateway.binding(&ToolId::Codex).is_some_and(|binding| binding.enabled) {
+        return Err("请先断开 Codex 网关。".into());
+    }
+    let home = codex_plus_core::relay_config::default_codex_home_dir();
+    let result = codex_plus_core::relay_config::rebuild_codex_connection(
+        &home, &relay, &relay_combined_common_config(&settings),
+    ).map_err(|error| error.to_string())?;
+    sync_resident_helper();
+    Ok(result.backup_path)
+}
+
+#[tauri::command]
 pub fn apply_pure_api_injection() -> CommandResult<RelayPayload> {
     let home = codex_plus_core::relay_config::default_codex_home_dir();
     let Ok(_guard) = relay_switch_mutex().lock() else {

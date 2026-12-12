@@ -3756,7 +3756,8 @@ fn injection_script_preserves_native_tiers_and_shared_provider_contracts() {
     );
     assert_eq!(
         cases["unfilteredModelScenarios"],
-        json!([true, true, true, true, true])
+        // 纯官方保留原生项；官方登录 + API 使用供应商目录；异常或过期目录不筛选。
+        json!([true, false, true, true, true])
     );
     assert_eq!(cases["pureApiDefaultModel"], "relay-model");
     assert_eq!(cases["pureApiStatsigDefault"], "relay-model");

@@ -1201,6 +1201,32 @@ pub fn preserve_live_nonprovider_settings(home: &Path, config: &str) -> anyhow::
     Ok(normalize_optional_toml(target))
 }
 
+/// 用已保存的供应商重建连接，不回填当前文件里的旧路由或旧认证。
+pub fn rebuild_codex_connection(
+    home: &Path,
+    profile: &RelayProfile,
+    common: &str,
+) -> anyhow::Result<RelayApplyResult> {
+    if profile.id == crate::gateway::apply::CODEX_GATEWAY_RELAY_ID
+        || profile.protocol != RelayProtocol::Responses
+        || !(profile.relay_mode == RelayMode::PureApi
+            || (profile.relay_mode == RelayMode::Official && profile.official_mix_api_key))
+        || relay_profile_api_key(profile).is_empty()
+        || relay_profile_base_url(profile).trim().is_empty()
+    {
+        anyhow::bail!("请先选择已保存地址和 Key 的 Responses API 供应商。");
+    }
+    let mut clean = profile.clone();
+    let mut doc = parse_toml_document(&profile.config_contents)?;
+    doc.remove("profile");
+    let provider_id = active_or_default_provider_id(&doc);
+    let provider = ensure_provider_table(&mut doc, &provider_id)?;
+    provider.remove("env_key");
+    provider.remove("env_key_instructions");
+    clean.config_contents = doc.to_string();
+    apply_relay_profile_to_home_with_switch_rules(home, &clean, common)
+}
+
 /// 与 [`apply_relay_profile_to_home_with_switch_rules`] 相同，但允许调用方指定
 /// 协议代理端口。多开实例各自运行一个 helper，必须在写入 config.toml 时使用
 /// 实例自己的端口，不能先写默认 57321 再依赖启动器补救。
