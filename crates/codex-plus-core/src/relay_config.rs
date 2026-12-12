@@ -4502,6 +4502,17 @@ fn apply_model_catalog_to_config_with_live_policy(
     // 单向覆盖。强制落盘只对「用户显式写了模型列表」的形态生效（见落盘判定处）。
     let provider_multi_agent = match profile.multi_agent.trim() {
         "v1" | "v2" if !model_list.trim().is_empty() => Some(profile.multi_agent.trim()),
+        // RoseAI 直连可能跨上游回放子代理输出。自动模式沿用聚合的经典协议。
+        "" | "auto"
+            if !model_list.trim().is_empty()
+                && matches!(profile.relay_mode, RelayMode::PureApi | RelayMode::MixedApi)
+                && profile.protocol == RelayProtocol::Responses
+                && effective_provider_base_url(&config_text)
+                    .and_then(|base| reqwest::Url::parse(base.trim()).ok())
+                    .is_some_and(|url| url.host_str() == Some("whiteroseai.org")) =>
+        {
+            Some("v1")
+        }
         _ => None,
     };
     let entries = crate::model_suffix::collect_catalog_entries(

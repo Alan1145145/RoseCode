@@ -102,18 +102,25 @@ describe("runtime context refresh", () => {
     assert.equal(env.calls[0].options.clientUserMessageId, undefined);
   });
 
-  it("never unloads busy or fresh threads and releases its lock after errors", async () => {
+  it("defers refresh without blocking an active, failed or first turn, then retries when idle", async () => {
     const env = runtime();
-    env.state.status = "active";
-    await assert.rejects(env.refresh(), /当前回复/);
-    assert.deepEqual(env.calls.map(call => call.method), ["thread/read"]);
+    for (const status of ["active", "systemError"]) {
+      env.state.status = status;
+      env.calls.length = 0;
+      assert.equal(await env.refresh(), false);
+      assert.deepEqual(env.calls.map(call => call.method), ["thread/read"]);
+    }
     env.state.status = "idle";
     env.state.turns = 0;
     env.calls.length = 0;
-    await assert.rejects(env.refresh(), /尚无历史/);
+    assert.equal(await env.refresh(), false);
     assert.equal(env.calls.some(call => call.method === "thread/unsubscribe"), false);
     env.state.turns = 1;
-    await env.refresh();
+    env.snapshot.thread.status.type = "active";
+    assert.equal(await env.refresh(), false);
+    assert.equal(env.calls.some(call => call.method === "thread/unsubscribe"), false);
+    env.snapshot.thread.status.type = "idle";
+    assert.equal(await env.refresh(), true);
   });
 
   // #3041：侧边聊天是 ephemeral 分叉，没有历史也不能卸载恢复；不报「尚无历史」，也不重建。

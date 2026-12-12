@@ -1081,6 +1081,37 @@ env_key_instructions = "old"
 }
 
 #[test]
+fn roseai_direct_auto_uses_classic_subagents_only_for_roseai() {
+    for (mode, host, choice, expected) in [
+        (RelayMode::PureApi, "whiteroseai.org", "", "v1"),
+        (RelayMode::MixedApi, "whiteroseai.org", "", "v1"),
+        (RelayMode::PureApi, "whiteroseai.org", "v2", "v2"),
+        (RelayMode::PureApi, "whiteroseai.org.example", "", "v2"),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = RelayProfile {
+            id: "rose-auto".into(),
+            relay_mode: mode,
+            model: "test-model".into(),
+            model_list: "test-model[1M]".into(),
+            multi_agent: choice.into(),
+            config_contents: format!(r#"model = "test-model"
+model_provider = "custom"
+[model_providers.custom]
+name = "custom"
+wire_api = "responses"
+base_url = "https://{host}/v1"
+"#),
+            ..RelayProfile::default()
+        };
+        apply_relay_profile_files_to_home_with_context(temp.path(), &profile, "").unwrap();
+        assert_eq!(generated_catalog_model(&temp, &profile.id)["multi_agent_version"], expected);
+        let config = std::fs::read_to_string(temp.path().join("config.toml")).unwrap();
+        assert_eq!(config.contains("multi_agent_v2 = false"), expected == "v1");
+    }
+}
+
+#[test]
 fn roseai_direct_checks_config_before_replacing_live_files() {
     let temp = tempfile::tempdir().unwrap();
     let profile = RelayProfile {
