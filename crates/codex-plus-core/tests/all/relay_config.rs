@@ -1049,6 +1049,45 @@ fn openai_session_provider_rejects_chat_completions() {
 }
 
 #[test]
+fn roseai_direct_checks_config_before_replacing_live_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let profile = RelayProfile {
+        id: "rose-test".into(),
+        relay_mode: RelayMode::PureApi,
+        protocol: RelayProtocol::Responses,
+        use_common_config: true,
+        config_contents: r#"model = "test-model"
+model_provider = "custom"
+[model_providers.custom]
+name = "custom"
+base_url = "https://whiteroseai.org/v1/responses"
+"#.into(),
+        auth_contents: r#"{"OPENAI_API_KEY":"test-only"}"#.into(),
+        ..RelayProfile::default()
+    };
+    let home = temp.path();
+    apply_relay_profile_to_home_with_switch_rules(home, &profile, "").unwrap();
+    let config = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    assert!(config.contains(r#"base_url = "https://whiteroseai.org/v1""#));
+    assert!(config.contains(r#"wire_api = "responses""#));
+    let auth = std::fs::read(home.join("auth.json")).unwrap();
+    let error = apply_relay_profile_to_home_with_switch_rules(
+        home, &profile, "model_instructions_file = 'C:\\custom\\破甲.md'\n",
+    ).unwrap_err();
+    assert!(error.to_string().contains("model_instructions_file"));
+    let mut custom = profile.clone();
+    custom.config_contents = format!("model_catalog_json = 'JailBreak.json'\n{}", profile.config_contents);
+    let error = apply_relay_profile_to_home_with_switch_rules(home, &custom, "").unwrap_err();
+    assert!(error.to_string().contains("model_catalog_json"));
+    assert_eq!(std::fs::read_to_string(home.join("config.toml")).unwrap(), config);
+    assert_eq!(std::fs::read(home.join("auth.json")).unwrap(), auth);
+    let mut other = profile.clone();
+    other.config_contents = profile.config_contents.replace("whiteroseai.org", "whiteroseai.org.example");
+    apply_relay_profile_to_home_with_switch_rules(home, &other, "").unwrap();
+    assert!(std::fs::read_to_string(home.join("config.toml")).unwrap().contains("whiteroseai.org.example/v1/responses"));
+}
+
+#[test]
 fn responses_profile_stays_direct_and_backfill_repairs_legacy_local_proxy() {
     let temp = tempfile::tempdir().unwrap();
     let profile = RelayProfile {

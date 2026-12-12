@@ -8254,6 +8254,14 @@ function RelayScreen({
         )}
       />
       {connection}
+      <details className="cx-set-disclosure" id="roseai-direct-guide">
+        <summary><BookOpen size={16} />{t("Windows 直连教程与常见问题")}</summary>
+        <CxRow title={t("1. 准备 Codex")} detail={t("桌面版先安装并打开一次。仅使用命令行时，安装 Node.js LTS，在 PowerShell 运行 npm install -g @openai/codex，再用 codex --version 确认安装。")} />
+        <CxRow title={t("2. 添加 RoseAI · Responses")} detail={t("若当前经网关，先断开并确认还原。选择「添加供应商」中的 RoseAI · Responses，填入自己的 API Key。基础地址为 https://whiteroseai.org/v1，不要追加 /responses。")} />
+        <CxRow title={t("3. 选择模型并验证")} detail={t("获取模型列表，选择当前 Key 分组支持的原始模型 ID。保存并切换到该供应商，完全退出并重启 Codex，新建对话测试。无需手改 config.toml 或 auth.json。")} />
+        <CxRow title={t("模型没有显示？")} detail={t("先更新 Codex，再核对模型列表和默认模型。若手动指定了 model_catalog_json，请核对目录条目和最低客户端版本。仍不可用时，请管理员检查分组授权与上游模型映射。")} />
+        <CxRow title={t("提示高风险请求？")} detail={t("不要安装破甲脚本或替换系统指令。检查供应商与通用配置中的指令文件和模型目录，恢复可信版本。若仍被拦截，请向客服提供时间、模型和请求 ID，不要发送密钥或完整配置。")} />
+      </details>
       <NativeAuthControl />
       <EnvConflictNotice envConflicts={envConflicts} actions={actions} />
       <SshRemoteLoopbackNotice notice={envConflicts?.sshRemoteLoopback ?? null} />

@@ -1272,6 +1272,7 @@ fn apply_relay_profile_to_home_inner(
         &profile.context_window,
         &profile.auto_compact_limit,
     )?;
+    let config_with_limits = check_roseai_direct_config(profile, config_with_limits)?;
     with_model_catalog_rollback(home, profile, || {
         let config_with_catalog =
             apply_model_catalog_to_config(home, profile, &config_with_limits)?;
@@ -6439,6 +6440,40 @@ fn apply_pure_api_image_generation_header(provider: &mut Table, enabled: bool) {
             provider.remove("http_headers");
         }
     }
+}
+
+// 仅检查合并后的直连配置，不读取用户指令文件，也不修改其他供应商的配置。
+fn check_roseai_direct_config(profile: &RelayProfile, config: String) -> anyhow::Result<String> {
+    if profile.relay_mode != RelayMode::PureApi || profile.protocol != RelayProtocol::Responses {
+        return Ok(config);
+    }
+    let Some(url) = effective_provider_base_url(&config)
+        .and_then(|base| reqwest::Url::parse(base.trim()).ok())
+        .filter(|url| url.host_str() == Some("whiteroseai.org"))
+    else {
+        return Ok(config);
+    };
+    let mut doc = parse_toml_document(&config)?;
+    for key in ["model_instructions_file", "model_catalog_json"] {
+        if doc.get(key).and_then(Item::as_str).is_some_and(|value| {
+            let name = value.rsplit(['/', '\\']).next().unwrap_or_default();
+            name.contains("破甲") || name.to_ascii_lowercase().contains("jailbreak")
+        }) {
+            anyhow::bail!("RoseAI 直连未写入：{key} 含破甲或 jailbreak 标记，请检查供应商和通用配置，恢复可信的指令或模型目录。");
+        }
+    }
+    if url.scheme() == "https" && url.port().is_none() && url.username().is_empty()
+        && url.password().is_none() && url.query().is_none() && url.fragment().is_none()
+        && matches!(url.path().trim_end_matches('/'), "" | "/v1/responses" | "/v1/v1")
+    {
+        let provider_id = active_or_default_provider_id(&doc);
+        if provider_id != "openai" {
+            ensure_provider_table(&mut doc, &provider_id)?["base_url"] =
+                toml_edit::value("https://whiteroseai.org/v1");
+            return Ok(doc.to_string());
+        }
+    }
+    Ok(config)
 }
 
 fn complete_relay_profile_config(profile: &RelayProfile) -> anyhow::Result<String> {
