@@ -167,7 +167,7 @@ export function HubOverview({
               className="hub-caps"
               title={!payload
                 ? t("正在读取网关状态…")
-                : solo
+                : solo && connected
                   ? tf("{0} 通过 RoseCode 使用 {1} 个供应商。请求按模型名路由，Key 冷却或供应商熔断时自动换上游。", [agentName(solo), providers.length])
                   : tf("{0} 个 Agent 通过 RoseCode 共用 {1} 个供应商。请求按模型名路由，Key 冷却或供应商熔断时自动换上游。", [connected, providers.length])}
             >
@@ -256,7 +256,7 @@ export function HubOverview({
 function AgentNode({ agent, onOpen }: { agent: ReturnType<typeof hubAgents>[number]; onOpen: () => void }) {
   const detail = agent.direct
     ? (agent.detail ? tf("直连 · {0}", [agent.detail]) : t("直连模式"))
-    : agent.enabled ? agent.detail || t("已接入") : t("未接入网关");
+    : agent.localProxy ? t("本地代理") : agent.enabled ? agent.detail || t("已接入") : t("未接入网关");
   return (
     <button className="hub-node" data-node={`agent:${agent.id}`} data-off={!agent.enabled && !agent.direct} onClick={onOpen} title={`${agent.name} · ${detail}`} type="button">
       <span className="hub-node-icon"><AgentGlyph agent={agent.id} /></span>

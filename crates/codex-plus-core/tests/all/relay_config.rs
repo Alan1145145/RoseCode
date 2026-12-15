@@ -1151,6 +1151,39 @@ base_url = "https://whiteroseai.org/v1/responses"
 }
 
 #[test]
+fn direct_restart_replaces_stale_gateway_transport_and_token() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("config.toml");
+    let profile = RelayProfile {
+        id: "direct".into(),
+        relay_mode: RelayMode::PureApi,
+        protocol: RelayProtocol::Responses,
+        base_url: "https://upstream.example.test/v1".into(),
+        api_key: "test-direct".into(),
+        ..RelayProfile::default()
+    };
+    let settings = BackendSettings {
+        relay_profiles_enabled: true,
+        active_relay_id: profile.id.clone(),
+        relay_profiles: vec![profile],
+        ..BackendSettings::default()
+    };
+    std::fs::write(&path, r#"model = "keep-me"
+model_provider = "custom"
+[model_providers.custom]
+base_url = "http://127.0.0.1:63124/gw/codex/v1"
+experimental_bearer_token = "test-gateway"
+"#).unwrap();
+    assert!(codex_plus_core::relay_config::live_config_uses_managed_protocol_proxy_in_home(temp.path()));
+    assert!(ensure_active_protocol_proxy_config_in_home(temp.path(), &settings).unwrap());
+    let config = std::fs::read_to_string(path).unwrap();
+    assert!(config.contains("https://upstream.example.test/v1"));
+    assert!(config.contains("test-direct") && config.contains("keep-me"));
+    assert!(!config.contains("test-gateway") && !config.contains("127.0.0.1"));
+    assert!(!ensure_active_protocol_proxy_config_in_home(temp.path(), &settings).unwrap());
+}
+
+#[test]
 fn responses_profile_stays_direct_and_backfill_repairs_legacy_local_proxy() {
     let temp = tempfile::tempdir().unwrap();
     let profile = RelayProfile {

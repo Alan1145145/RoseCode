@@ -99,7 +99,6 @@
   stroke-dasharray: 4 5;
 }
 
-.hub-links path[data-tone="direct"],
 .hub-links path[data-tone="off"] {
   stroke-dasharray: 3 5;
 }

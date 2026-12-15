@@ -19,6 +19,7 @@ export type HubAgentNode = {
   /** 接入了网关（直连的 Codex 为 false，用 `direct` 表示）。 */
   enabled: boolean;
   direct: boolean;
+  localProxy?: boolean;
   /** 副标题：网关模型，或直连的供应商名。 */
   detail: string;
   requests: number;
@@ -35,7 +36,7 @@ export type HubProviderNode = {
   calls: number | null;
 };
 
-export type HubLink = { from: string; to: string; tone: "live" | "idle" | "direct" | "warn" | "off"; weight: number };
+export type HubLink = { from: string; to: string; tone: "live" | "idle" | "warn" | "off"; weight: number };
 
 export type HubFeedItem = {
   agent: string;
@@ -55,7 +56,7 @@ export function hubAgents(payload: GatewayPayload | null, codex: CodexSummary): 
   const codexViaGateway = (payload?.agents ?? []).some((agent) => agent.agent === "codex" && agent.enabled);
   const nodes: HubAgentNode[] = codexViaGateway
     ? []
-    : [{ id: "codex", name: "Codex", enabled: false, direct: true, detail: maskAccountName(codex.providerName ?? ""), requests: 0, live: false }];
+    : [{ id: "codex", name: "Codex", enabled: false, direct: !payload?.codexLocalProxy, localProxy: payload?.codexLocalProxy, detail: maskAccountName(codex.providerName ?? ""), requests: 0, live: false }];
   for (const agent of glanceAgents(payload?.agents)) {
     if (agent.agent === "codex" && !codexViaGateway) continue;
     const binding = payload?.gateway.bindings[agent.agent];
@@ -96,10 +97,10 @@ export function hubPoolState(payload: GatewayPayload | null): "loading" | "empty
 export function hubLinks(agents: HubAgentNode[], providers: HubProviderNode[]): HubLink[] {
   const maxRequests = Math.max(1, ...agents.map((agent) => agent.requests));
   const maxCalls = Math.max(1, ...providers.map((provider) => provider.calls ?? 0));
-  const links: HubLink[] = agents.map((agent) => ({
+  const links: HubLink[] = agents.filter((agent) => !agent.direct && !agent.localProxy).map((agent) => ({
     from: `agent:${agent.id}`,
     to: "hub",
-    tone: agent.direct ? "direct" : !agent.enabled ? "off" : agent.live ? "live" : "idle",
+    tone: !agent.enabled ? "off" : agent.live ? "live" : "idle",
     weight: agent.requests / maxRequests,
   }));
   for (const provider of providers) {

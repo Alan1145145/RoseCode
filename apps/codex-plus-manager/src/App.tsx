@@ -256,6 +256,7 @@ import {
 } from "./model-metadata";
 import {
   independentProxyEnabled,
+  relayNeedsLocalTransport,
   setIndependentProxyConfigured,
   requestCompatibilityEnabled,
   stripImageGenerationToolEnabled,
@@ -8180,12 +8181,12 @@ function RelayScreen({
   const viewTip: Record<ProviderViewKind, string> = {
     direct: t("直接访问 Responses API 供应商：只写入 Base URL 与 Key，不做协议转换。"),
     modelAggregation: t("Codex 专用的小网关：把几家的模型合并到 Codex 的模型列表，选哪个模型就发到哪家。网关的供应商池默认就是这样分发，而且所有 Agent 都能用。"),
-    routing: t("供应商只支持 Chat Completions（或配置了模型路由）：由本地协议代理转换后转发。"),
+    routing: t("协议转换、模型路由或兼容选项需要通过本地代理转发。"),
     failover: t("Codex 专用的小网关：几家组成一个池，出错换下一家、按会话或请求轮换、按权重分。网关的「路由」里用模型组做同样的事，而且所有 Agent 都能用。"),
   };
   const emptyView: Record<ProviderViewKind, { title: string; detail: string; action: string; run: () => void }> = {
     direct: { title: t("这个分页还没有直连供应商"), detail: t("直连分页只显示 Responses 直连且未配置模型路由的供应商；其他供应商在其余分页，配置不会丢失。"), action: t("添加供应商"), run: openCatalog },
-    routing: { title: t("这个分页还没有需协议转换的供应商"), detail: t("Chat Completions 协议或配置了模型路由的供应商会显示在这里；其他供应商在其余分页。"), action: t("添加供应商"), run: openCatalog },
+    routing: { title: t("还没有使用本地代理的供应商"), detail: viewTip.routing, action: t("添加供应商"), run: openCatalog },
     // 新用户优先推荐网关（所有 Agent 都能用）；只想让 Codex 用的，仍可以在这里建。
     failover: { title: t("还没有故障转移配置"), detail: t("推荐用网关「路由」里的模型组：所有 Agent 都能用。只想给 Codex 直连用，在这里建。"), action: t("创建故障转移配置"), run: () => createNewAggregateProfile("provider") },
     modelAggregation: { title: t("还没有模型聚合配置"), detail: t("推荐用网关的供应商池：本身就按模型分发，所有 Agent 都能用。只想给 Codex 直连用，在这里建。"), action: t("创建模型聚合配置"), run: () => createNewAggregateProfile("model") },
@@ -8378,7 +8379,7 @@ function RelayScreen({
           <CxFilters
             items={(["direct", "modelAggregation", "routing", "failover"] as ProviderViewKind[]).map((view) => ({
               id: view,
-              label: <span title={viewTip[view]}>{view === "direct" ? t("直连") : view === "modelAggregation" ? t("模型聚合") : view === "routing" ? t("需协议转换") : t("故障转移")}</span>,
+              label: <span title={viewTip[view]}>{view === "direct" ? t("直连") : view === "modelAggregation" ? t("模型聚合") : view === "routing" ? t("本地代理") : t("故障转移")}</span>,
               count: viewCount(view),
             }))}
             label={t("供应商配置模式")}
@@ -20439,7 +20440,7 @@ function relayProviderView(profile: RelayProfile): ProviderViewKind {
   if (isAggregateRelayProfile(profile)) {
     return profile.aggregate?.modelAggregationEnabled === true ? "modelAggregation" : "failover";
   }
-  return profile.protocol !== "responses" || normalizeRelayModelRoutes(profile.modelRoutes).length
+  return relayNeedsLocalTransport(profile) || relaySessionProvider(profile) === "openai"
     ? "routing"
     : "direct";
 }

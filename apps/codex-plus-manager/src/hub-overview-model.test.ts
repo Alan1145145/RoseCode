@@ -97,11 +97,14 @@ test("供应商池只列打开的供应商，带上今日调用量", () => {
   assert.equal(hubProviders(payload(), null)[0].calls, null);
 });
 
-test("连线：直连、未接入、熔断各有自己的样式", () => {
+test("直连和独立本地代理均不连接网关，保留其他 Agent 的网关线路", () => {
   const data = payload();
   const links = hubLinks(hubAgents(data, { running: false, providerName: null }), hubProviders(data, new Map([["ds", 40], ["kimi", 10]])));
   const tone = (from: string, to: string) => links.find((link) => link.from === from && link.to === to)?.tone;
-  assert.equal(tone("agent:codex", "hub"), "direct");
+  assert.equal(tone("agent:codex", "hub"), undefined);
+  const proxied = hubAgents({ ...data, codexLocalProxy: true }, { running: true, providerName: null });
+  assert.equal(proxied[0].direct, false);
+  assert.equal(hubLinks(proxied, []).some((link) => link.from === "agent:codex"), false);
   assert.equal(tone("agent:claude", "hub"), "live");
   assert.equal(tone("agent:grok", "hub"), "off");
   assert.equal(tone("hub", "provider:kimi"), "warn");

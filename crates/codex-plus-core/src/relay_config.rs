@@ -315,6 +315,14 @@ pub fn live_config_uses_managed_protocol_proxy_in_home(home: &Path) -> bool {
     live_config_contents_use_managed_protocol_proxy(&contents)
 }
 
+fn local_codex_gateway(value: &str) -> bool {
+    reqwest::Url::parse(value.trim()).is_ok_and(|url| {
+        url.scheme() == "http"
+            && url.host_str() == Some("127.0.0.1")
+            && url.path().trim_end_matches('/') == "/gw/codex/v1"
+    })
+}
+
 fn live_config_contents_use_managed_protocol_proxy(contents: &str) -> bool {
     if root_key_string(contents, OPENAI_BASE_URL_KEY)
         .is_some_and(|value| crate::protocol_proxy::is_managed_protocol_proxy_base_url(&value))
@@ -333,7 +341,10 @@ fn live_config_contents_use_managed_protocol_proxy(contents: &str) -> bool {
         .and_then(Item::as_table)
         .and_then(|provider| provider.get("base_url"))
         .and_then(Item::as_str)
-        .is_some_and(|value| crate::protocol_proxy::is_managed_protocol_proxy_base_url(value))
+        .is_some_and(|value| {
+            local_codex_gateway(value)
+                || crate::protocol_proxy::is_managed_protocol_proxy_base_url(value)
+        })
 }
 
 pub fn ensure_active_protocol_proxy_config_in_home(
@@ -380,6 +391,33 @@ pub fn ensure_active_protocol_proxy_config_in_home(
     // 旧版本保存过代理地址。当前供应商已改为原生 Responses 时，只修复受管地址，
     // 并保留实时文件中的模型、MCP 和用户自己选择的 endpoint。
     if !gateway_profile && !transport_uses_proxy && !openai_identity_uses_proxy {
+        // 断开网关后若实时文件仍是托管配置，连同网关令牌和专用请求头一起替换。
+        let stale_gateway = doc
+            .get("model_providers")
+            .and_then(|providers| providers.get(&transport_provider_id))
+            .and_then(|provider| provider.get("base_url"))
+            .and_then(Item::as_str)
+            .is_some_and(local_codex_gateway);
+        if stale_gateway
+            && (profile.relay_mode != RelayMode::Official || profile.official_mix_api_key)
+            && profile.id != crate::gateway::apply::CODEX_GATEWAY_RELAY_ID
+        {
+            let upstream = relay_profile_base_url(&profile);
+            if !valid_relay_endpoint(&upstream)
+                || local_codex_gateway(&upstream)
+                || crate::protocol_proxy::is_managed_protocol_proxy_base_url(&upstream)
+            {
+                anyhow::bail!("直连供应商缺少有效的上游 API 地址，请重新填写 Base URL");
+            }
+            let saved = parse_toml_document(&complete_relay_profile_config(&profile)?)?;
+            let id = active_or_default_provider_id(&saved);
+            if let Some(providers) = doc["model_providers"].as_table_like_mut() {
+                providers.remove(&transport_provider_id);
+            }
+            doc["model_providers"][&id] = saved["model_providers"][&id].clone();
+            set_provider_id(&mut doc, &id);
+            changed = true;
+        }
         if (profile.relay_mode != RelayMode::Official || profile.official_mix_api_key)
             && session_provider_id != "openai"
             && parse_toml_document(&profile.config_contents)

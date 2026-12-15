@@ -6,6 +6,7 @@ import {
   findRelayModelRouteIssue,
   modelRouteSaveRequiresRestart,
   PROTOCOL_PROXY_BASE_URL,
+  relayNeedsLocalTransport,
   settingsRequireLocalHelper,
   type RelayModelRouteProfile,
   type RelayModelRouteSettings,
@@ -37,6 +38,14 @@ function settings(
     ...patch,
   };
 }
+
+test("原生 Responses 和混合登录直连，需改写请求的配置使用本地代理", () => {
+  assert.equal(relayNeedsLocalTransport(profile("direct")), false);
+  assert.equal(relayNeedsLocalTransport(profile("mix", { relayMode: "official", officialMixApiKey: true })), false);
+  assert.equal(relayNeedsLocalTransport(profile("image", { stripResponsesImageDetail: true })), true);
+  assert.equal(relayNeedsLocalTransport(profile("review", { autoReviewModel: "review" })), true);
+  assert.equal(relayNeedsLocalTransport(profile("messages", { protocol: "anthropicMessages" })), true);
+});
 
 test("model route inputs keep focus while editing and label the example placeholder", async () => {
   const source = await readFile(new URL("./App.tsx", import.meta.url), "utf8");

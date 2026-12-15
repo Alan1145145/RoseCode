@@ -13,6 +13,7 @@ export type RelayModelRouteProfile = {
   relayMode: "official" | "mixedApi" | "pureApi" | "aggregate";
   officialMixApiKey: boolean;
   noAuth?: boolean;
+  autoReviewModel?: string;
   webSearchHistoryCompat?: boolean;
   localCompactionPromptAtEnd?: boolean;
   strictResponsesReasoning?: boolean;
@@ -144,14 +145,20 @@ export function settingsRequireLocalHelper(settings: RelayModelRouteSettings): b
   const active = settings.relayProfiles.find((profile) => profile.id === settings.activeRelayId)
     ?? settings.relayProfiles[0];
   if (!active) return false;
+  return relayNeedsLocalTransport(active);
+}
+
+export function relayNeedsLocalTransport(active: RelayModelRouteProfile): boolean {
   return active.relayMode === "aggregate"
-    || active.protocol === "chatCompletions"
+    || active.protocol !== "responses"
+    || ((active.relayMode !== "official" || active.officialMixApiKey) && !!active.autoReviewModel?.trim())
     || (active.relayMode === "pureApi" && active.noAuth === true)
     || independentProxyEnabled(active)
     || webSearchHistoryCompatEnabled(active)
     || localCompactionPromptAtEndEnabled(active)
     || requestCompatibilityEnabled(active)
     || stripImageGenerationToolEnabled(active)
+    || stripResponsesImageDetailEnabled(active)
     || pureApiImageGenerationEnabled(active)
     || normalizeRelayModelRoutes(active.modelRoutes).some(
       (route) => Boolean(route.model.trim() && route.targetRelayId.trim()),
