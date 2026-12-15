@@ -151,6 +151,7 @@ import { ExtensionConfigForm, type ExtensionConfigField } from "./extension-conf
 import { ExtensionManagerPanel } from "./ExtensionManagerPanel";
 import { AppDialogHost, appAlert, appConfirm, appPrompt } from "./app-dialog";
 import { GatewayPage, type GatewayTab } from "./GatewayPage";
+import { scopedGateway } from "./gateway-scope";
 import { AgentGlyph, HubOverview, useGatewayPayload } from "./HubOverview";
 import { publishGatewayPayload, subscribeGatewayPayload } from "./gateway-store";
 import { diagnosticFacts, filterLogEntries, formatLogTime, parseLogText } from "./log-view-model";
@@ -1432,7 +1433,7 @@ type StartupResult = CommandResult<{
 type ToolId = string;
 
 
-type Route = "home" | "overview" | "relay" | "multiLaunch" | "claude" | "claudePatch" | "relayEnvironment" | "requestLog" | "sessions" | "context" | "skills" | "weixin" | "enhance" | "dreamSkin" | "userScripts" | "pluginMarket" | "recommendations" | "agentCache" | "agentCollaboration" | "computerUse" | "hub" | "gateway" | "gatewayProviders" | "gatewayRouting" | "gatewayUsage" | "gatewaySettings" | "maintenance" | "about" | "settings" | "agentSettings" | "extension";
+type Route = "codexPool" | "codexAccess" | "claudePool" | "claudeAccess" | "home" | "overview" | "relay" | "multiLaunch" | "claude" | "claudePatch" | "relayEnvironment" | "requestLog" | "sessions" | "context" | "skills" | "weixin" | "enhance" | "dreamSkin" | "userScripts" | "pluginMarket" | "recommendations" | "agentCache" | "agentCollaboration" | "computerUse" | "hub" | "gateway" | "gatewayProviders" | "gatewayRouting" | "gatewayUsage" | "gatewaySettings" | "maintenance" | "about" | "settings" | "agentSettings" | "extension";
 type Theme = "dark" | "light";
 
 const MANAGER_NAVIGATION_EVENT = "manager-navigation-requested";
@@ -1482,6 +1483,10 @@ const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string
   // 先有供应商，再接 Agent；路由是进阶设置，放在 Agent 接入之后。
   { id: "gatewayProviders", get label() { return t("网关供应商池"); }, icon: Server },
   { id: "gateway", get label() { return t("Agent 接入"); }, icon: Plug },
+  { id: "codexPool", get label() { return t("Codex 供应商池"); }, icon: Server, tool: "codex" },
+  { id: "codexAccess", get label() { return t("Codex 接入"); }, icon: Plug, tool: "codex" },
+  { id: "claudePool", get label() { return t("Claude 供应商池"); }, icon: Server, tool: "claude" },
+  { id: "claudeAccess", get label() { return t("Claude 接入"); }, icon: Plug, tool: "claude" },
   { id: "gatewayRouting", get label() { return t("路由"); }, icon: Split },
   { id: "gatewayUsage", get label() { return t("用量"); }, icon: BarChart3 },
   { id: "gatewaySettings", get label() { return t("网关设置"); }, icon: SlidersHorizontal },
@@ -1504,8 +1509,8 @@ const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string
  */
 const navigationSections: Array<{ id: string; routes: Route[] }> = [
   // 「连接与供应商」紧跟概览：直连模式的老用户每天在这里切供应商，想改用网关也从这里开始。
-  { id: "overview", routes: ["overview", "relay"] },
-  { id: "enhance", routes: ["claude", "claudePatch", "enhance", "dreamSkin", "pluginMarket", "weixin", "multiLaunch"] },
+  { id: "overview", routes: ["overview", "relay", "codexPool", "codexAccess"] },
+  { id: "enhance", routes: ["claude", "claudePool", "claudeAccess", "claudePatch", "enhance", "dreamSkin", "pluginMarket", "weixin", "multiLaunch"] },
   // Codex 设置（含安装维护）在齿轮的设置模式里，不再占 Agent 的页签。
 ];
 const routeTool = (routeId: Route) => routes.find((candidate) => candidate.id === routeId)?.tool;
@@ -1533,12 +1538,12 @@ const toolNavigationRoutes: Route[] = ["computerUse", "agentCollaboration", "age
  * 只在管理其他 Agent 时才有用的页面：只管理 Codex 时不进侧栏和命令面板。
  * Agent 协作要多个 Agent；Computer Use 接入的是 Claude Code、Claude Desktop 等，Codex 自带 Computer Use。
  */
-const multiAgentRoutes = new Set<Route>(["agentCollaboration", "computerUse"]);
+const multiAgentRoutes = new Set<Route>(["agentCollaboration", "computerUse", "gateway", "gatewayProviders", "claudePool", "claudeAccess"]);
 /**
  * 和供应商有关的页面：只用增强功能（供应商交给别的工具）时全部隐藏。
  * 网关一整组、用量与请求日志、旧版供应商配置 / 代理设置，以及按供应商多开。
  */
-const providerRoutes = new Set<Route>(["hub", "gatewayProviders", "gateway", "gatewayRouting", "gatewaySettings", "gatewayUsage", "requestLog", "relay", "relayEnvironment", "multiLaunch"]);
+const providerRoutes = new Set<Route>(["codexPool", "codexAccess", "claudePool", "claudeAccess", "hub", "gatewayProviders", "gateway", "gatewayRouting", "gatewaySettings", "gatewayUsage", "requestLog", "relay", "relayEnvironment", "multiLaunch"]);
 /** 当前使用模式下这一页是否显示：侧栏、页签、命令面板都按它过滤，停在隐藏页面上时自动离开。 */
 const routeVisible = (focus: AgentFocus, routeId: Route) =>
   !(singleAgent(focus) && multiAgentRoutes.has(routeId)) && !(providersHidden(focus) && providerRoutes.has(routeId));
@@ -1551,6 +1556,10 @@ function agentFocusDescription(focus: AgentFocus): string {
 }
 /** 网关的各个页签由侧栏直接选中，页内不再显示标签条。 */
 const gatewayTabByRoute: Partial<Record<Route, GatewayTab>> = {
+  codexPool: "providers",
+  codexAccess: "agents",
+  claudePool: "providers",
+  claudeAccess: "agents",
   gateway: "agents",
   gatewayProviders: "providers",
   gatewayRouting: "routing",
@@ -4996,13 +5005,13 @@ export function App() {
     setCodexConnecting(true);
     try {
       const loaded = await invoke<GatewayResult>("load_gateway");
-      const payload = loaded.gateway && Array.isArray(loaded.pool) ? (loaded as GatewayPayload) : null;
+      const payload = loaded.gateway && Array.isArray(loaded.pool) ? scopedGateway(loaded as GatewayPayload, "codex") : null;
       const previous = payload?.gateway.bindings?.codex;
       const draft = draftFromBinding(previous);
       const issue = validateDraft(draft, payload);
       if (issue) {
         await showNotice(t("切换到网关"), t(issue), "failed");
-        void navigate(issue.includes("供应商池是空的") ? "gatewayProviders" : "gateway");
+        void navigate(issue.includes("供应商池是空的") ? "codexPool" : "codexAccess");
         return;
       }
       const result = await invoke<GatewayResult>("save_gateway_binding", { agent: "codex", binding: { ...bindingFromDraft(draft, previous), enabled: true } });
@@ -5300,7 +5309,7 @@ export function App() {
           <header className="cx-page-head" data-tauri-drag-region="deep">
             <div className="cx-page-title">
               <h1 title={route === "extension" ? undefined : routeSubtitle(navAliasRoute[route] ?? route, soloAgent)}>{pageTitle}</h1>
-              <p className="rose-page-description">{route === "gatewayProviders" ? t("统一管理 API 接入，把合适的模型交给每个 Agent。") : route === "claude" ? t("熟悉的 Claude，接上你自己的模型。") : route === "home" ? t("模型、连接与增强功能，井然有序。") : routeSubtitle(navAliasRoute[route] ?? route, soloAgent)}</p>
+              <p className="rose-page-description">{route === "claude" ? t("熟悉的 Claude，接上你自己的模型。") : route === "home" ? t("模型、连接与增强功能，井然有序。") : routeSubtitle(navAliasRoute[route] ?? route, soloAgent)}</p>
             </div>
             <div className="topbar-actions">
               {/* data-topbar-actions：页面级操作的挂载点（TopbarActions / PageHeader），Claude 页把原版启动按钮 portal 进来。 */}
@@ -5345,7 +5354,7 @@ export function App() {
               ccsProviders={ccsProviders}
               form={settingsForm}
               actions={actions}
-              onOpenGateway={() => void navigate("gatewayProviders")}
+              onOpenGateway={() => void navigate("codexPool")}
               advancedOpen={route === "relayEnvironment" || relayAdvancedOpen}
               connection={(
                 <LegacyRelayGatewayHint
@@ -5353,8 +5362,8 @@ export function App() {
                   connecting={codexConnecting}
                   onConnect={() => void connectCodexGateway()}
                   onDisconnect={() => setLegacyDisconnectOpen(true)}
-                  onManageAgents={() => void navigate("gateway")}
-                  onOpenGateway={() => void navigate("gatewayProviders")}
+                  onManageAgents={() => void navigate("codexAccess")}
+                  onOpenGateway={() => void navigate("codexPool")}
                 />
               )}
               advanced={(
@@ -5511,8 +5520,13 @@ export function App() {
               codexRunning={codexAppRunning}
               launchPending={launchPending}
               onLaunchCodex={() => void (codexAppRunning ? restart() : launch())}
-              onNavigate={(next) => void navigate(next)}
-              onOpenAgent={(agent) => void switchTool(agent, agentEntryRoute(agent))}
+              onNavigate={(next) => {
+                if (soloAgent && (next === "gateway" || next === "gatewayProviders")) {
+                  void switchTool("codex", next === "gateway" ? "codexAccess" : "codexPool");
+                } else if (next === "relay") void switchTool("codex", "relay");
+                else void navigate(next);
+              }}
+              onOpenAgent={(agent, destination) => void switchTool(agent, destination ?? agentEntryRoute(agent))}
             />
           ) : null}
           {route === "agentCache" ? <AgentCachePanel /> : null}
@@ -5523,11 +5537,13 @@ export function App() {
               codex={{ running: codexAppRunning, providerName: toolEntries.find((entry) => entry.id === "codex")?.activeRelayName ?? null }}
               notify={actions.showMessage}
               onNavigate={(next) => void navigate(next)}
-              onOpenAgent={(agent) => void switchTool(agent, agentHomeRoute[agent] ?? "overview")}
+              onOpenAgent={(agent, destination) => void switchTool(agent, destination ?? agentHomeRoute[agent] ?? "overview")}
             />
           ) : null}
           {gatewayTabByRoute[route] ? (
             <GatewayPage
+              key={routeTool(route) ?? "other"}
+              scope={routeTool(route) === "codex" ? "codex" : routeTool(route) === "claude" ? "claude" : "other"}
               extraSettings={
                 <SharedServiceSettings
                   autoSave={<SettingsAutoSave dirty={settingsDirty} form={settingsForm} actions={actions} />}
@@ -5539,7 +5555,8 @@ export function App() {
               codexRun={codexRun}
               notify={actions.showMessage}
               onOpenCodexProviderSettings={() => { void switchTool("codex", "relay"); }}
-              onTabChange={(tab) => void navigate(gatewayRouteByTab[tab])}
+              onTabChange={(tab) => void navigate(tab === "providers" && route === "codexAccess" ? "codexPool"
+                : tab === "providers" && route === "claudeAccess" ? "claudePool" : gatewayRouteByTab[tab])}
               tab={gatewayTabByRoute[route]}
             />
           ) : null}
@@ -6622,7 +6639,7 @@ function OverviewScreen({
       : { tone: "missing", text: t("还没有配置供应商。") };
   const codexActions = gatewayManaged ? (
     <>
-      <button className="cx-secondary" onClick={() => onNavigate("gateway")} type="button">{t("管理接入")}</button>
+      <button className="cx-secondary" onClick={() => onNavigate("codexAccess")} type="button">{t("管理接入")}</button>
     </>
   ) : activeProfile ? (
     <>
@@ -7799,7 +7816,7 @@ function LegacyRelayGatewayHint({
       >
         {orphan ? <button className="cx-primary" onClick={onDisconnect} type="button">{t("切回直连")}</button> : modeSwitch}
         <Menu>
-          {viaGateway ? <MenuItem onClick={onManageAgents}>{t("管理接入")}</MenuItem> : <MenuItem onClick={onManageAgents}>{t("在「Agent 接入」里选默认模型")}</MenuItem>}
+          {viaGateway ? <MenuItem onClick={onManageAgents}>{t("管理接入")}</MenuItem> : <MenuItem onClick={onManageAgents}>{t("在「Codex 接入」里选默认模型")}</MenuItem>}
           <MenuItem onClick={onOpenGateway}>{t("打开供应商池")}</MenuItem>
           {viaGateway ? <MenuItem danger onClick={onDisconnect}>{t("断开并还原")}</MenuItem> : null}
         </Menu>
@@ -7828,6 +7845,7 @@ function useCodexPoolLink(actions: Actions, profileIds: string[]) {
     try {
       const result = await invoke<GatewayResult>("import_gateway_providers", {
         items: items.map((item) => ({ source: item.source, id: item.id })),
+        poolScope: "codex",
         skipAgents: [],
       });
       publishGatewayPayload(result);
@@ -11369,7 +11387,7 @@ function HomeScreen({
   launchPending: boolean;
   onLaunchCodex: () => void;
   onNavigate: (route: Route) => void;
-  onOpenAgent: (agent: ToolId) => void;
+  onOpenAgent: (agent: ToolId, destination?: Route) => void;
 }) {
   const gateway = useGatewayPayload(10_000);
   const enhanceOnly = providersHidden(focus);
@@ -11417,7 +11435,7 @@ function HomeScreen({
         title={tool.name}
       >
         {viaGateway || enhanceOnly ? <button className="cx-secondary" onClick={() => onOpenAgent(tool.id)} type="button">{t("打开工作区")}<ArrowRight aria-hidden="true" /></button> : (
-          <button className="cx-secondary" onClick={(event) => { event.stopPropagation(); onNavigate("gateway"); }} type="button">{t("接入")}</button>
+          <button className="cx-secondary" onClick={(event) => { event.stopPropagation(); tool.id === "claude" ? onOpenAgent("claude", "claudeAccess") : onNavigate("gateway"); }} type="button">{t("接入")}</button>
         )}
       </AgentWorkspaceCard>
     );
@@ -12305,8 +12323,8 @@ function SortableRelayProfileCard({
         <small>
           {gatewayManaged
             ? codexGatewayModelCount(profile)
-              ? tf("经 RoseCode 本地网关，用供应商池里的 {0} 个模型；在「Agent 接入」里管理", [codexGatewayModelCount(profile)])
-              : t("经 RoseCode 本地网关，用供应商池里的模型；在「Agent 接入」里管理")
+              ? tf("经 RoseCode 本地网关，用供应商池里的 {0} 个模型，在「Codex 接入」里管理", [codexGatewayModelCount(profile)])
+              : t("经 RoseCode 本地网关，用供应商池里的模型，在「Codex 接入」里管理")
             : profile.relayMode === "official"
             ? profile.officialMixApiKey
               ? profile.baseUrl || t("未填写 URL")
@@ -16958,7 +16976,7 @@ function ClaudeLocalizationScreen(
             />
           </CxRow>
           {/* 模型跟着「Agent 接入」里的 Claude Desktop 绑定走：这里只说明，不放第二个入口。 */}
-          <CxRow detail={t("模型在「Agent 接入」里的 Claude Desktop 行选择，改完需要重新启动本地服务。")} title={t("默认模型")} />
+          <CxRow detail={t("模型在「Claude 接入」里的 Claude Desktop 行选择，改完需要重新启动本地服务。")} title={t("默认模型")} />
           <CxRow
             detail={t("默认只列窗口不小于默认模型的模型（Claude 的窗口是启动时一份全局值，切到更小的模型不会跟着变小）；打开后池里的聊天模型全列出来，代价是切到小窗口模型可能超上限。")}
             title={t("列出全部模型")}
@@ -17770,9 +17788,9 @@ function AppSidebar({
 
         <div className="cx-side-group" data-tour="agents">
           <div className="cx-side-heading">
-            <span>{t("Agent 增强")}</span>
+            <span>{t("Agent 增强与接入")}</span>
             {soloAgent || enhanceOnly ? null : (
-              <button aria-label={t("接入 Agent")} className="cx-icon-button" onClick={() => onNavigate("gateway")} title={t("接入 Agent")} type="button">
+              <button aria-label={t("接入 Agent")} className="cx-icon-button" onClick={() => activeTool === "claude" ? onOpenAgent("claude", "claudeAccess") : onOpenAgent("codex", "codexAccess")} title={t("接入 Agent")} type="button">
                 <Plus aria-hidden="true" />
               </button>
             )}
@@ -18368,7 +18386,11 @@ function routeSubtitle(route: Route, soloAgent: string | null = null) {
     computerUse: t("复用 Codex 的 Computer Use，通过 MCP 接给 Claude Code、Claude Desktop 与 Codex。"),
     hub: t("任意 Agent 经 RoseCode 接入任意供应商：谁在用、走哪家、是否健康，一屏看全"),
     gateway: t("选择哪些 Agent 经 RoseCode 网关接入，以及它们默认用哪个模型"),
-    gatewayProviders: t("所有接入的 Agent 共用的供应商池，支持多 Key 轮换"),
+    gatewayProviders: t("管理其他 Agent 的供应商和密钥"),
+    codexPool: t("管理 Codex 网关供应商和模型"),
+    codexAccess: t("选择 Codex 的网关连接和默认模型"),
+    claudePool: t("管理 Claude Code 和 Claude Desktop 的供应商和模型"),
+    claudeAccess: t("分别设置 Claude Code 和 Claude Desktop 的连接与默认模型"),
     gatewayRouting: t("多家都有的模型怎么分、你建的组怎么走：路由方式、会话固定、出错换谁"),
     gatewayUsage: t("调用统计与每条请求：按 Agent、供应商与模型汇总 token、缓存与费用"),
     gatewaySettings: t("监听地址、Key 轮换方式与退出时的恢复策略"),

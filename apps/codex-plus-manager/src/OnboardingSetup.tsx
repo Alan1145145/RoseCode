@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowRight, Check, ChevronDown, ChevronUp, CircleHelp, Loader2, Play, Plus, RefreshCw, Settings2, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,13 +9,14 @@ import { ProviderAdder } from "./GatewayProviders";
 import { ProviderTestDialog } from "./ProviderTestDialog";
 import { agentName, groupDisplayName, maskAccountName, type GatewayPayload, type GatewayResult } from "./gateway-model";
 import { gatewayGeneration, publishGatewayPayload, subscribeGatewayPayload } from "./gateway-store";
-import { makeRun, type Notify } from "./gateway-ui";
+import { makeRun, type Notify, type Run } from "./gateway-ui";
+import { agentScope, scopedGateway } from "./gateway-scope";
 import { agentVisible, type AgentFocus } from "./agent-focus-model";
 import { probeMatches, setupGatewayState } from "./onboarding-setup-model";
 import { t, tf } from "./i18n";
 import "./OnboardingSetup.css";
 
-type Destination = "relay" | "gateway" | "gatewayProviders" | "agentSettings" | "enhance" | "userScripts" | "claude" | "overview";
+type Destination = "relay" | "codexAccess" | "gateway" | "gatewayProviders" | "agentSettings" | "enhance" | "userScripts" | "claude" | "overview";
 type ClaudeSetupStatus = {
   status: string; message: string; supported: boolean; sourceApp: string;
   prepared: boolean; needsRebuild: boolean; nodeAvailable: boolean;
@@ -121,7 +122,9 @@ export function OnboardingSetup({
     ? [{ value: "codex", label: "Codex" }, { value: "claude", label: "Claude" }]
     : (payload?.agents ?? []).filter((agent) => agentVisible(focus, agent.agent)).map((agent) => ({ value: agent.agent, label: agent.name }));
   const agentId = focus === "codex" ? "codex" : selectedAgent;
-  const gateway = setupGatewayState(focus, payload, agentId);
+  const poolScope = agentScope(agentId);
+  const scoped = useMemo(() => scopedGateway(payload, poolScope), [payload, poolScope]);
+  const gateway = setupGatewayState(focus, scoped, agentId);
   const previousConfiguration = useRef(gateway.fingerprint);
   useEffect(() => {
     if (previousConfiguration.current !== gateway.fingerprint) {
@@ -152,7 +155,8 @@ export function OnboardingSetup({
     && !payload.agents.some((agent) => agent.agent === "codex" && agent.enabled);
   const configured = enhance ? enhancementReady : direct ? codexProviderReady : gateway.bindingReady && !loadError;
   const ready = enhance ? enhancementChecked : configured && (direct ? codexInstalled === true : tested);
-  const run = makeRun(setBusy, publishGatewayPayload, notify);
+  const execute = makeRun(setBusy, publishGatewayPayload, notify);
+  const run: Run = (key, command, args, ...rest) => execute(key, command, { ...args, poolScope }, ...rest);
   const changeAgent = (next: string) => {
     checkSequence.current += 1;
     setSelectedAgent(next);
@@ -269,7 +273,7 @@ export function OnboardingSetup({
               {direct ? (
                 <div className="setup-actions">
                   <Button onClick={() => onNavigate("relay", "codex")} size="sm" variant="secondary">{t("Codex 直连")}<ArrowRight size={13} /></Button>
-                  <Button onClick={() => onNavigate("gateway")} size="sm" variant="ghost">{t("经网关")}</Button>
+                  <Button onClick={() => onNavigate("codexAccess", "codex")} size="sm" variant="ghost">{t("经网关")}</Button>
                 </div>
               ) : enhance ? (
                 <>
@@ -315,8 +319,8 @@ export function OnboardingSetup({
           </div>
         </div>
       ) : null}
-      {adding === "provider" ? <ProviderAdder busy={busy} notify={notify} onClose={() => { setAdding(null); void refresh(); }} payload={payload} run={run} /> : null}
-      {adding === "agent" ? <AgentConnectDialog busy={busy} notify={notify} onClose={() => { setAdding(null); void refresh(); }} onManage={() => setAdding("provider")} payload={payload} run={run} /> : null}
+      {adding === "provider" ? <ProviderAdder busy={busy} notify={notify} onClose={() => { setAdding(null); void refresh(); }} payload={scoped} run={run} /> : null}
+      {adding === "agent" ? <AgentConnectDialog busy={busy} notify={notify} onClose={() => { setAdding(null); void refresh(); }} onManage={() => setAdding("provider")} payload={scoped} run={run} /> : null}
       {testing && activeTest && testProvider ? (
         <ProviderTestDialog
           entry={testProvider}

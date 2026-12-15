@@ -785,16 +785,42 @@ impl GatewaySettings {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PoolScope {
+    Codex,
+    Claude,
+    Other,
+}
+
+impl PoolScope {
+    pub fn for_agent(agent: &str) -> Self {
+        match agent {
+            "codex" => Self::Codex,
+            "claude" | "claude-desktop" => Self::Claude,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl GatewayProvider {
+    pub fn pool_scope(&self) -> Option<PoolScope> {
+        self.extra.get("poolScope").and_then(|value| serde_json::from_value(value.clone()).ok())
+    }
+}
+
 /// 网关状态文件的位置。命令层用 [`GatewayStore::default_path`]，测试指向临时目录。
 #[derive(Debug, Clone)]
 pub struct GatewayStore {
     pub path: PathBuf,
+    pub new_provider_scope: Option<PoolScope>,
 }
 
 impl Default for GatewayStore {
     fn default() -> Self {
         Self {
             path: Self::default_path(),
+            new_provider_scope: None,
         }
     }
 }
@@ -946,7 +972,11 @@ impl GatewayStore {
     }
 
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self { path: path.into(), new_provider_scope: None }
+    }
+
+    pub fn for_pool(scope: Option<PoolScope>) -> Self {
+        Self { new_provider_scope: scope, ..Self::default() }
     }
 
     /// 读状态；文件不存在或为空视作全部关闭。

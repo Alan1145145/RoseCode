@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import * as focusModel from "./agent-focus-model.ts";
 import * as gatewayModel from "./gateway-model.ts";
+import * as gatewayScope from "./gateway-scope.ts";
 import * as setupModel from "./onboarding-setup-model.ts";
 
 const source = ts.transpileModule(readFileSync(new URL("./OnboardingSetup.tsx", import.meta.url), "utf8"), {
@@ -63,6 +64,7 @@ function harness(focus: focusModel.AgentFocus = "codex") {
   const sameDeps = (previous: unknown[] | undefined, deps: unknown[]) =>
     previous?.length === deps.length && previous.every((value, index) => Object.is(value, deps[index]));
   const react = {
+    useMemo: (compute: () => unknown) => compute(),
     useState: (initialValue: unknown) => {
       const index = cursor++;
       if (!(index in hooks)) hooks[index] = typeof initialValue === "function" ? (initialValue as () => unknown)() : initialValue;
@@ -114,6 +116,7 @@ function harness(focus: focusModel.AgentFocus = "codex") {
     "./GatewayProviders": { ProviderAdder: "ProviderAdder" },
     "./ProviderTestDialog": { ProviderTestDialog: "ProviderTestDialog" },
     "./gateway-model": gatewayModel,
+    "./gateway-scope": gatewayScope,
     "./gateway-store": {
       gatewayGeneration: () => generation,
       publishGatewayPayload: publish,

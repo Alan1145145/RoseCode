@@ -63,7 +63,7 @@ test("Computer Use 放在设置模式的 Beta 分组，不再出现在每个 Age
   assert.match(entries, /\{ key: "computerUse", label: "Computer Use", icon: MousePointerClick, route: "computerUse", group: "beta"/);
   assert.match(entries, /entries\.filter\(\(entry\) => routeVisible\(focus, entry\.route\)/);
   // 只管理 Codex 时不显示：Codex 自带 Computer Use，这一页接入的是其他客户端。
-  assert.match(globalNavigation, /const multiAgentRoutes = new Set<Route>\(\["agentCollaboration", "computerUse"\]\);/);
+  assert.match(globalNavigation, /const multiAgentRoutes = new Set<Route>\(\["agentCollaboration", "computerUse", "gateway", "gatewayProviders", "claudePool", "claudeAccess"\]\);/);
 });
 
 test("标题：设置模式用分类名，Agent 自己的页面和其余页面都用页面名", () => {
@@ -77,7 +77,7 @@ test("标题：设置模式用分类名，Agent 自己的页面和其余页面�
 
 test("只用增强功能：隐藏供应商页面，配置保存成功后才提交模式", () => {
   const helpers = text.slice(text.indexOf("const multiAgentRoutes"), text.indexOf("function agentFocusDescription"));
-  assert.match(helpers, /const providerRoutes = new Set<Route>\(\["hub", "gatewayProviders", "gateway", "gatewayRouting", "gatewaySettings", "gatewayUsage", "requestLog", "relay", "relayEnvironment", "multiLaunch"\]\);/);
+  assert.match(helpers, /const providerRoutes = new Set<Route>\(\["codexPool", "codexAccess", "claudePool", "claudeAccess", "hub", "gatewayProviders", "gateway", "gatewayRouting", "gatewaySettings", "gatewayUsage", "requestLog", "relay", "relayEnvironment", "multiLaunch"\]\);/);
   assert.match(helpers, /providersHidden\(focus\) && providerRoutes\.has\(routeId\)/);
   // 侧栏、页签、命令面板都按同一条规则过滤。
   // 聚合网关整组按模式过滤，一项都不剩时连标题一起隐藏。

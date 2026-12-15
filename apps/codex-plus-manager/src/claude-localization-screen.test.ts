@@ -671,7 +671,7 @@ test("默认模型不在这一页选：只留一句说明，不放下拉也不�
   const page = screen.render();
   assert.equal(findElements(page, "AppSelect").some((item) => item.props.ariaLabel === "Claude 默认模型"), false, "不再有默认模型下拉");
   assert.equal(findElements(page, "AppSelect").some((item) => item.props.ariaLabel === "启动模式"), true, "启动模式那一行还在");
-  assert.match(text(page), /模型在「Agent 接入」里的 Claude Desktop 行选择，改完需要重新启动本地服务。/);
+  assert.match(text(page), /模型在「Claude 接入」里的 Claude Desktop 行选择，改完需要重新启动本地服务。/);
   assert.equal(buttons(page).some((button) => text(button).includes("去「Agent 接入」")), false, "不给跳转按钮");
   // 模型字段还留在配置类型里（后端旧值兜底），页面只是不再让人在这里改。
   assert.equal(screen.calls.length, 0, "页面不写配置");

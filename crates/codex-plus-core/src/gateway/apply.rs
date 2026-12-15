@@ -1643,6 +1643,15 @@ fn enable_binding_locked(
     mut binding: AgentBinding,
 ) -> anyhow::Result<GatewaySettings> {
     let gateway = ctx.gateway.load()?;
+    // 新安装的 Agent 可能在添加供应商时还没有绑定。重新接入也不能越过所属池。
+    let scope = super::store::PoolScope::for_agent(agent.as_str());
+    for provider in &gateway.providers {
+        if provider.pool_scope().is_some_and(|owner| owner != scope)
+            && !binding.pool_exclude.contains(&provider.relay.id)
+        {
+            binding.pool_exclude.push(provider.relay.id.clone());
+        }
+    }
     ensure_routable(&gateway, &binding)?;
     if *agent == ToolId::Codex {
         validate_codex_model(&ctx.settings.load()?, &gateway, &binding)?;
@@ -3287,6 +3296,14 @@ fn add_provider_with(
             extra: Default::default(),
         };
         extra(&mut provider)?;
+        if let Some(scope) = store.new_provider_scope {
+            provider.extra.insert("poolScope".into(), serde_json::to_value(scope)?);
+            for (agent, binding) in &mut gateway.bindings {
+                if super::store::PoolScope::for_agent(agent) != scope && !binding.pool_exclude.contains(&id) {
+                    binding.pool_exclude.push(id.clone());
+                }
+            }
+        }
         gateway.providers.push(provider);
         exclude_new_provider(gateway, &id, skip_agents);
         Ok(id)

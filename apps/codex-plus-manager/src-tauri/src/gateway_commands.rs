@@ -15,7 +15,7 @@ use codex_plus_core::gateway::key_pool::{self, PoolSnapshot};
 use codex_plus_core::gateway::meta_sync;
 use codex_plus_core::gateway::model_sync;
 use codex_plus_core::gateway::store::{
-    AgentBinding, GatewayGroup, GatewaySettings, GatewayStore, KeyRotationMode, new_client_token,
+    AgentBinding, GatewayGroup, GatewaySettings, GatewayStore, KeyRotationMode, PoolScope, new_client_token,
 };
 use codex_plus_core::settings::{BackendSettings, RelayProfile, RelayProtocol, SettingsStore};
 use codex_plus_core::tools::ToolId;
@@ -27,6 +27,7 @@ use crate::commands::{CommandResult, failed, ok, sync_resident_helper};
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GatewayPoolEntry {
+    pub pool_scope: Option<PoolScope>,
     pub id: String,
     pub name: String,
     pub base_url: String,
@@ -251,6 +252,7 @@ fn pool_entry(
     upstream: (Vec<String>, Vec<String>),
 ) -> GatewayPoolEntry {
     GatewayPoolEntry {
+        pool_scope: None,
         id: relay.id.clone(),
         name: relay.name.clone(),
         base_url: relay.base_url.trim().to_string(),
@@ -342,6 +344,7 @@ fn build_payload(settings: &BackendSettings, gateway: GatewaySettings) -> Gatewa
         .providers
         .iter()
         .map(|provider| GatewayPoolEntry {
+            pool_scope: provider.pool_scope(),
             keys: apply::provider_keys(&provider.relay),
             newapi_access: apply::provider_newapi_access(provider),
             subscription_policy: provider.subscription_policy.clone(),
@@ -1248,6 +1251,7 @@ pub fn save_gateway_favorites(models: Vec<String>) -> CommandResult<Option<Gatew
 /// 用内置预设或手填的地址、Key 新建网关供应商。
 #[tauri::command]
 pub fn create_gateway_provider(
+    pool_scope: Option<PoolScope>,
     input: ProviderInput,
     source: String,
     skip_agents: Option<Vec<String>>,
@@ -1257,7 +1261,7 @@ pub fn create_gateway_provider(
         &format!("已添加「{name}」，接入的 Agent 现在能用它的模型了。"),
         "添加供应商失败",
         refresh_added(apply::create_provider(
-            &GatewayStore::default(),
+            &GatewayStore::for_pool(pool_scope),
             &input,
             &source,
             skip_agents.as_deref(),
@@ -1811,7 +1815,7 @@ pub fn reorder_gateway_providers(ids: Vec<String>) -> CommandResult<Option<Gatew
 }
 
 /// 把 OpenCode 里保存的 OpenCode Go / Zen Key 加进网关池，模型取目录里网关能用的。
-async fn import_opencode(id: &str, skip_agents: Option<&[String]>) -> anyhow::Result<String> {
+async fn import_opencode(store: &GatewayStore, id: &str, skip_agents: Option<&[String]>) -> anyhow::Result<String> {
     use codex_plus_core::gateway::opencode;
     let (entry, key) = opencode::load_stored_keys()
         .into_iter()
@@ -1839,7 +1843,7 @@ async fn import_opencode(id: &str, skip_agents: Option<&[String]>) -> anyhow::Re
         disable_tool_search: None,
     };
     apply::create_provider(
-        &GatewayStore::default(),
+        store,
         &input,
         &format!("opencode:{id}"),
         skip_agents,
@@ -1865,10 +1869,12 @@ pub struct ImportItem {
 /// 每项单独成败，结果汇总成一句话，没法照搬的地方附在后面。
 #[tauri::command]
 pub async fn import_gateway_providers(
+    pool_scope: Option<PoolScope>,
     items: Vec<ImportItem>,
     skip_agents: Option<Vec<String>>,
 ) -> CommandResult<Option<GatewayPayload>> {
-    let before = GatewayStore::default().load().unwrap_or_default();
+    let store = GatewayStore::for_pool(pool_scope);
+    let before = store.load().unwrap_or_default();
     let skip = skip_agents.as_deref();
     let mut added = 0usize;
     let mut skipped = 0usize;
@@ -1887,11 +1893,11 @@ pub async fn import_gateway_providers(
             continue;
         }
         let result: anyhow::Result<()> = match item.source.as_str() {
-            "opencode" => import_opencode(&item.id, skip).await.map(|_| added += 1),
+            "opencode" => import_opencode(&store, &item.id, skip).await.map(|_| added += 1),
             "aggregate" => (|| {
                 let settings = SettingsStore::default().load()?;
                 let outcome = apply::import_codex_aggregate(
-                    &GatewayStore::default(),
+                    &store,
                     &settings,
                     &item.id,
                     skip,
@@ -1909,7 +1915,7 @@ pub async fn import_gateway_providers(
                 }
                 Ok(())
             })(),
-            source => import_from_direct(source, &item.id, skip).map(|_| added += 1),
+            source => import_from_direct(&store, source, &item.id, skip).map(|_| added += 1),
         };
         if let Err(error) = result {
             failures.push(format!("{error:#}"));
@@ -1936,7 +1942,7 @@ pub async fn import_gateway_providers(
 }
 
 /// 从直连模式复制一项进池：`codex` / `claude` / `grok`。
-fn import_from_direct(source: &str, id: &str, skip: Option<&[String]>) -> anyhow::Result<String> {
+fn import_from_direct(store: &GatewayStore, source: &str, id: &str, skip: Option<&[String]>) -> anyhow::Result<String> {
     let relay = match source {
         "codex" => apply::copy_codex_provider(&SettingsStore::default().load()?, id)?,
         "claude" => {
@@ -1951,7 +1957,7 @@ fn import_from_direct(source: &str, id: &str, skip: Option<&[String]>) -> anyhow
         other => anyhow::bail!("不认识的导入来源：{other}"),
     };
     let (_, id) = apply::add_provider(
-        &GatewayStore::default(),
+        store,
         relay,
         &format!("{source}:{id}"),
         skip,
@@ -2787,6 +2793,7 @@ mod login_tests {
 /// 与 Codex 自己的登录是两次独立的登录，互不影响。
 #[tauri::command]
 pub async fn login_gateway_chatgpt(
+    pool_scope: Option<PoolScope>,
     skip_agents: Option<Vec<String>>,
 ) -> CommandResult<Option<GatewayPayload>> {
     let before = GatewayStore::default().load().unwrap_or_default();
@@ -2794,7 +2801,7 @@ pub async fn login_gateway_chatgpt(
     clear_login_url();
     let outcome = cancellable_login(async move {
         let account = accounts::chatgpt_login(open_in_browser).await?;
-        let store = GatewayStore::default();
+        let store = GatewayStore::for_pool(pool_scope);
         // 同一个人的同一个账号已经登录过：只换 token。工作区成员共用账号 id，还要比用户；
         // 带锁读改写，只动这一个供应商。
         let (_, updated) = store.update(|gateway| {
@@ -2802,7 +2809,8 @@ pub async fn login_gateway_chatgpt(
                 .providers
                 .iter_mut()
                 .find(|provider| {
-                    provider.source != "native:external"
+                    provider.pool_scope().is_none_or(|owner| Some(owner) == pool_scope)
+                    && provider.source != "native:external"
                     && !codex_plus_core::official_login::is_native_owned_login(&provider.relay)
                     && accounts::same_chatgpt_login(
                         &provider.relay.auth_contents,
@@ -2837,6 +2845,7 @@ pub async fn login_gateway_chatgpt(
 
 /// 账号类供应商（Copilot / SuperGrok）加进网关池；同一个账号（按 `identity_field`）已存在时只换凭据。
 fn add_account_provider(
+    pool_scope: Option<PoolScope>,
     relay: codex_plus_core::settings::RelayProfile,
     kind: &str,
     identity_field: &str,
@@ -2857,7 +2866,7 @@ fn add_account_provider(
             })
             .filter(|value| !value.is_empty())
     };
-    let store = GatewayStore::default();
+    let store = GatewayStore::for_pool(pool_scope);
     // 同一个账号已存在：带锁读改写，只换这一个供应商的凭据（和模型列表）。
     if let Some(id) = identity(&relay.auth_contents) {
         let (_, updated) = store.update(|gateway| {
@@ -2865,7 +2874,8 @@ fn add_account_provider(
                 .providers
                 .iter_mut()
                 .find(|provider| {
-                    identity(&provider.relay.auth_contents).as_deref() == Some(id.as_str())
+                    provider.pool_scope().is_none_or(|owner| Some(owner) == pool_scope)
+                        && identity(&provider.relay.auth_contents).as_deref() == Some(id.as_str())
                 })
                 .map(|provider| {
                     provider.relay.auth_contents = relay.auth_contents.clone();
@@ -2906,13 +2916,14 @@ pub async fn start_gateway_copilot_login()
 /// Copilot 登录第二步：等用户在 GitHub 上授权，换 Copilot token，加进网关池。
 #[tauri::command]
 pub async fn finish_gateway_copilot_login(
+    pool_scope: Option<PoolScope>,
     code: codex_plus_core::gateway::accounts::DeviceCode,
     skip_agents: Option<Vec<String>>,
 ) -> CommandResult<Option<GatewayPayload>> {
     let before = GatewayStore::default().load().unwrap_or_default();
     let outcome = cancellable_login(async move {
         let relay = codex_plus_core::gateway::accounts::copilot_finish(&code).await?;
-        add_account_provider(relay, "copilot", "login", skip_agents.as_deref())
+        add_account_provider(pool_scope, relay, "copilot", "login", skip_agents.as_deref())
     })
     .await;
     login_response(outcome, &before).await
@@ -2921,6 +2932,7 @@ pub async fn finish_gateway_copilot_login(
 /// 在网关里登录 SuperGrok：浏览器登录后加进网关池。与 Grok CLI 自己的登录互不影响。
 #[tauri::command]
 pub async fn login_gateway_grok(
+    pool_scope: Option<PoolScope>,
     skip_agents: Option<Vec<String>>,
 ) -> CommandResult<Option<GatewayPayload>> {
     let before = GatewayStore::default().load().unwrap_or_default();
@@ -2931,6 +2943,7 @@ pub async fn login_gateway_grok(
         // 登录时还没有供应商（也就没有它的代理设置），走系统代理。
         let models = accounts::grok_models(&tokens.access_token, None).await;
         add_account_provider(
+            pool_scope,
             accounts::grok_relay(&tokens, &models),
             "grok",
             "email",
@@ -2945,6 +2958,7 @@ pub async fn login_gateway_grok(
 /// Agent 的指令原样保留。与 ChatGPT（Codex 订阅）是两种独立的登录。
 #[tauri::command]
 pub async fn login_gateway_chatgpt_api(
+    pool_scope: Option<PoolScope>,
     skip_agents: Option<Vec<String>>,
 ) -> CommandResult<Option<GatewayPayload>> {
     let before = GatewayStore::default().load().unwrap_or_default();
@@ -2960,6 +2974,7 @@ pub async fn login_gateway_chatgpt_api(
         )
         .await;
         add_account_provider(
+            pool_scope,
             accounts::chatgpt_api_relay(&account, &models),
             "chatgpt-api",
             "subject",
@@ -3022,6 +3037,7 @@ pub async fn start_gateway_subscription_login(
 /// 同一个账号已在池里时只换凭据。
 #[tauri::command]
 pub async fn finish_gateway_subscription_login(
+    pool_scope: Option<PoolScope>,
     kind: String,
     start: codex_plus_core::gateway::subscriptions::LoginStart,
     skip_agents: Option<Vec<String>>,
@@ -3038,6 +3054,7 @@ pub async fn finish_gateway_subscription_login(
             .await
             .unwrap_or_default();
         add_account_provider(
+            pool_scope,
             subscriptions::relay_for(item, &done, &models),
             &format!("{}{}", subscriptions::KIND_PREFIX, item.id()),
             "account",

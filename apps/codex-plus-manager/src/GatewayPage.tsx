@@ -55,6 +55,9 @@ import "./GatewayPage.css";
 import { CxBadge, CxCard, CxRow, CxSection } from "./cx-layout";
 import { Menu, MenuItem } from "./ManagementPages";
 import { AgentGlyph } from "./HubOverview";
+import { scopedGateway } from "./gateway-scope";
+import { reorderProviderSlots } from "./provider-pool-layout";
+import type { PoolScope } from "./gateway-model";
 
 type Tab = "agents" | "sessions" | "providers" | "routing" | "usage" | "gateway";
 export type GatewayTab = Tab;
@@ -76,6 +79,7 @@ function hasPayload(result: GatewayResult): result is GatewayResult & GatewayPay
  * 不传时保持原来的自管页签。
  */
 export function GatewayPage({
+  scope = "other",
   notify,
   tab: controlledTab,
   onTabChange,
@@ -83,6 +87,7 @@ export function GatewayPage({
   onOpenCodexProviderSettings,
   codexRun,
 }: {
+  scope?: PoolScope;
   notify: Notify;
   tab?: Tab;
   onTabChange?: (tab: Tab) => void;
@@ -92,11 +97,13 @@ export function GatewayPage({
   /** Codex 行的启动 / 停止：主窗口传进来才显示，不传就只留模型选择与接入开关。 */
   codexRun?: CodexRunControls;
 }) {
-  const [payload, setPayload] = useState<GatewayPayload | null>(memo.payload);
+  const [snapshot, setPayload] = useState<GatewayPayload | null>(memo.payload);
   const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState<string | null>(memo.payload ? null : "load");
   const [ownTab, setTabState] = useState<Tab>(memo.tab);
   const tab = controlledTab ?? ownTab;
+  const payload = useMemo(() => tab === "agents" || tab === "providers"
+    ? scopedGateway(snapshot, scope) : snapshot, [snapshot, scope, tab]);
   const setTab = (next: Tab) => {
     if (controlledTab) {
       onTabChange?.(next);
@@ -115,7 +122,16 @@ export function GatewayPage({
     }
   };
 
-  const run: Run = makeRun(setBusy, accept, notify);
+  const execute = makeRun(setBusy, accept, notify);
+  const run: Run = (key, command, args, ...rest) => {
+    if (tab === "providers") {
+      args = { ...args, poolScope: scope };
+      if (command === "reorder_gateway_providers" && snapshot && Array.isArray(args.ids)) {
+        args.ids = reorderProviderSlots(snapshot.pool.map((entry) => entry.id), args.ids);
+      }
+    }
+    return execute(key, command, args, ...rest);
+  };
   // 别处改了网关数据（如模型下拉里收藏）也同步过来，不然这里还拿着旧数据，下次保存会把新改的盖掉。
   useEffect(
     () =>

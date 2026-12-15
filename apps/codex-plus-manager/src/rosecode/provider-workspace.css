@@ -1,7 +1,7 @@
 /* 供应商以全宽连接卡片呈现；详情跟随页面滚动，编辑使用宽表单。 */
-:root[data-rosecode-ui] .shell.rosecode-ui .screen[data-page="gatewayProviders"] { overflow-y: auto; }
-:root[data-rosecode-ui] .shell.rosecode-ui .screen[data-page="gatewayProviders"] > .gateway-page { flex: 0 0 auto; min-height: 0; overflow: visible; }
-:root[data-rosecode-ui] .shell.rosecode-ui .screen[data-page="gatewayProviders"] .gw-content { width: 100%; height: auto; max-width: none; padding: 0; gap: 15px; overflow: visible; scrollbar-gutter: auto; }
+:root[data-rosecode-ui] .shell.rosecode-ui .screen:is([data-page="gatewayProviders"], [data-page="codexPool"], [data-page="claudePool"]) { overflow-y: auto; }
+:root[data-rosecode-ui] .shell.rosecode-ui .screen:is([data-page="gatewayProviders"], [data-page="codexPool"], [data-page="claudePool"]) > .gateway-page { flex: 0 0 auto; min-height: 0; overflow: visible; }
+:root[data-rosecode-ui] .shell.rosecode-ui .screen:is([data-page="gatewayProviders"], [data-page="codexPool"], [data-page="claudePool"]) .gw-content { width: 100%; height: auto; max-width: none; padding: 0; gap: 15px; overflow: visible; scrollbar-gutter: auto; }
 :root[data-rosecode-ui] .rose-provider-metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 22px; padding: 1px 1px 4px; }
 :root[data-rosecode-ui] .rose-provider-metrics > span { display: inline-flex; align-items: center; gap: 6px; color: hsl(var(--muted-foreground)); font-size: 12px; }
 :root[data-rosecode-ui] .rose-provider-metrics strong { font-size: 12px; font-weight: 550; color: hsl(var(--foreground)); }

@@ -9,6 +9,7 @@ import { normalizeSubscriptionPolicy, type SubscriptionPolicy, type Subscription
 
 /** 内置三个之外，通用 Agent 的 id 由后端的规格表决定（如 "opencode"）。 */
 export type GatewayAgentId = "codex" | "claude" | "grok" | (string & {});
+export type PoolScope = "codex" | "claude" | "other";
 export type UnknownModelPolicy = "mapToDefault" | "passthrough";
 export type KeyRotationMode = "sticky" | "roundRobin";
 export type GroupMode = "inOrder" | "rotate" | "weighted" | "usage" | "fast" | "manual";
@@ -76,6 +77,7 @@ export type GatewayPoolEntry = {
   /** 后端旧版没有这两个字段（直连模式里挑出来的供应商列表）。 */
   enabled?: boolean;
   source?: string;
+  poolScope?: PoolScope | null;
   /** 每百万 token 的价格。 */
   price?: ProviderPrice | null;
   /** 按模型的价格（上游模型名 → 价格）；没填的模型用 `price`。 */
@@ -284,6 +286,7 @@ export type AgentActivityView = {
 };
 
 export type GatewayPayload = {
+  poolScope?: PoolScope;
   codexLocalProxy?: boolean;
   gateway: GatewaySettings;
   port: number;
@@ -391,6 +394,8 @@ export function draftFromBinding(binding: AgentBinding | undefined): BindingDraf
 
 /** 每次添加都由用户明确选择要使用它的 Agent。 */
 export function defaultProviderAgents(_payload: GatewayPayload | null): GatewayAgentId[] {
+  if (_payload?.poolScope === "codex") return ["codex"];
+  if (_payload?.poolScope === "claude") return ["claude", "claude-desktop"];
   return [];
 }
 

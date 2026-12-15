@@ -285,7 +285,7 @@ export function ProvidersView({
           {pendingImports ? (
             <span>{tf("直连模式里有 {0} 个供应商，可以一次导入网关；之后两边各改各的。也可以登录订阅，或添加新的厂商 API、中转站。", [pendingImports])}</span>
           ) : (
-            <span>{t("登录订阅，或添加厂商 API、中转站的 Key。所有接入的 Agent 共用这里的供应商。")}</span>
+            <span>{t("登录订阅，或添加厂商 API、中转站的 Key。")}</span>
           )}
           <div className="gw-pool-empty-actions">
             {pendingImports ? (
@@ -1148,7 +1148,7 @@ function ProviderCatalog({
   ];
   const sections: Array<{ key: string; title: string; hint: string; items: CatalogItem[] }> = [
     { key: "recommended", title: t("推荐"), hint: "RoseAI · whiteroseai.org", items: presetItems("recommended") },
-    { key: "subscription", title: t("订阅"), hint: t("登录即可，无需密钥；与 Codex 自己的登录互不影响"), items: subscriptions },
+    { key: "subscription", title: t("订阅"), hint: t("登录即可，无需密钥"), items: subscriptions },
     { key: "vendor", title: t("供应商"), hint: t("模型厂商的 API"), items: presetItems("vendor") },
     { key: "relay", title: t("中转"), hint: t("一个密钥用多家模型"), items: presetItems("relay") },
     { key: "local", title: t("本机"), hint: t("本机运行的模型服务，或任意兼容地址"), items: local },

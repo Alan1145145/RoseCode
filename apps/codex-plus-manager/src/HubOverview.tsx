@@ -21,6 +21,7 @@ import { hubAgents, hubLinks, hubPoolState, hubProviders, hubTotals, routeRecord
 import { AGENT_ICONS, APP_LOGO_URL, Avatar, KeyCount, MemberStatusLabel, agentIconIsColor, makeRun, type Notify, type Run } from "./gateway-ui";
 import { publishGatewayPayload, useGatewayPayload } from "./gateway-store";
 import { AgentConnectDialog } from "./GatewayAgents";
+import { providerScope, scopedGateway } from "./gateway-scope";
 import { busyLinks, liveFlowRoutes, flowRoutePosition, flowAgent, pulseHops, type FlowEntry, type LiveFlowRoute } from "./request-flow-model";
 import { FlowRequestRow, useRequestFlow } from "./RequestFlow";
 import { agentVisible, singleAgent } from "./agent-focus-model";
@@ -77,19 +78,27 @@ export function HubOverview({
 }: {
   codex: CodexSummary;
   notify: Notify;
-  onOpenAgent: (agent: string) => void;
+  onOpenAgent: (agent: string, destination?: "codexPool" | "claudePool") => void;
   /** 跳到网关的某个页签或其它页面。 */
   onNavigate: (target: "gateway" | "gatewayProviders" | "gatewayUsage" | "requestLog") => void;
 }) {
-  const payload = useGatewayPayload(LIVE_REFRESH_MS);
+  const snapshot = useGatewayPayload(LIVE_REFRESH_MS);
+  const focus = useAgentFocus();
+  const solo = singleAgent(focus);
+  const payload = useMemo(() => solo ? scopedGateway(snapshot, "codex") : snapshot, [solo, snapshot]);
   const usage = useTodayUsage();
   const callsByProvider = useMemo(
     () => (usage ? new Map(usage.byProvider.map((group) => [group.key, group.calls])) : null),
     [usage],
   );
   // 没勾选的 Agent 不在总览里出现；单 Agent 模式下网关就是这一个 Agent 专用的供应商池。
-  const focus = useAgentFocus();
-  const solo = singleAgent(focus);
+  const openProvider = (id: string) => {
+    const provider = payload?.pool.find((entry) => entry.id === id);
+    const owner = provider && providerScope(provider);
+    if (solo || owner === "codex") onOpenAgent("codex", "codexPool");
+    else if (owner === "claude") onOpenAgent("claude", "claudePool");
+    else onNavigate("gatewayProviders");
+  };
   const agents = hubAgents(payload, codex).filter((agent) => agentVisible(focus, agent.id));
   const providers = hubProviders(payload, callsByProvider);
   // 连线的「活跃」改由真实请求决定：有请求在进行的连线流动，每条请求一颗来回的光点。
@@ -108,9 +117,12 @@ export function HubOverview({
   const connected = agents.filter((agent) => agent.enabled).length;
   // 「接入 Agent」「添加供应商」就地弹窗，不跳到对应页面。
   const [adding, setAdding] = useState<"agent" | "provider" | "import" | null>(null);
-  const pendingImports = pendingImportCount(payload);
+  const poolScope = solo === "codex" ? "codex" : "other";
+  const addPayload = useMemo(() => scopedGateway(payload, poolScope), [payload, poolScope]);
+  const pendingImports = pendingImportCount(addPayload);
   const [busy, setBusy] = useState<string | null>(null);
-  const run: Run = makeRun(setBusy, publishGatewayPayload, notify);
+  const execute = makeRun(setBusy, publishGatewayPayload, notify);
+  const run: Run = (key, command, args, ...rest) => execute(key, command, { ...args, poolScope }, ...rest);
   const poolState = hubPoolState(payload);
 
   // 参照 Cursor 的 Customize：顶部一排今日数字，中间一张拓扑卡（RoseCode 的卖点：任意 Agent → 网关 → 多家供应商），
@@ -185,7 +197,7 @@ export function HubOverview({
               </button>
             ) : null}
             {providers.map((provider) => (
-              <button className="hub-node" data-node={`provider:${provider.id}`} data-flow-provider={flowProviderSlot(provider.id)} key={provider.id} onClick={() => onNavigate("gatewayProviders")} title={provider.name} type="button">
+              <button className="hub-node" data-node={`provider:${provider.id}`} data-flow-provider={flowProviderSlot(provider.id)} key={provider.id} onClick={() => openProvider(provider.id)} title={provider.name} type="button">
                 <i className="flow-provider-mark" aria-hidden="true" />
                 <Avatar baseUrl={provider.baseUrl} name={provider.name} size="sm" />
                 <span className="hub-node-text">
@@ -228,13 +240,13 @@ export function HubOverview({
           busy={busy}
           notify={notify}
           onClose={() => setAdding(null)}
-          onManage={() => { setAdding(null); onNavigate("gateway"); }}
-          payload={payload}
+          onManage={() => { setAdding(null); onNavigate("gatewayProviders"); }}
+          payload={addPayload}
           run={run}
         />
       ) : null}
       {adding === "provider" || adding === "import" ? (
-        <ProviderAdder busy={busy} notify={notify} onClose={() => setAdding(null)} payload={payload} run={run} startWith={adding === "import" ? "import" : "catalog"} />
+        <ProviderAdder busy={busy} notify={notify} onClose={() => setAdding(null)} payload={addPayload} run={run} startWith={adding === "import" ? "import" : "catalog"} />
       ) : null}
     </div>
   );

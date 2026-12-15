@@ -2368,6 +2368,28 @@ fn enabling_requires_a_pool_and_a_routable_model() {
 }
 
 #[test]
+fn independent_pools_exclude_other_agents_on_add_and_reconnect() {
+    use codex_plus_core::gateway::store::PoolScope;
+    let Fixture { ctx, _temp } = fixture(29523);
+    let mut store = ctx.gateway.clone();
+    store.new_provider_scope = Some(PoolScope::Codex);
+    let (_, codex_id) = create_provider(&store, &deepseek_input(), "custom", Some(&[])).unwrap();
+    let state = enable_binding(&ctx, &ToolId::Claude, binding()).unwrap();
+    assert!(state.bindings["claude"].pool_exclude.contains(&codex_id));
+    store.new_provider_scope = Some(PoolScope::Other);
+    let (_, other_id) = create_provider(&store, &deepseek_input(), "custom", Some(&[])).unwrap();
+    store.new_provider_scope = Some(PoolScope::Claude);
+    let (_, claude_id) = create_provider(&store, &deepseek_input(), "custom", Some(&[])).unwrap();
+    let saved = store.load().unwrap();
+    assert_eq!(saved.provider(&claude_id).unwrap().pool_scope(), Some(PoolScope::Claude));
+    assert_eq!(PoolScope::for_agent("claude-desktop"), PoolScope::Claude);
+    assert!(saved.bindings["claude"].pool_exclude.contains(&other_id));
+    let state = enable_binding(&ctx, &ToolId::Claude, binding()).unwrap();
+    assert!(state.bindings["claude"].pool_exclude.contains(&other_id));
+    assert!(!state.bindings["claude"].pool_exclude.contains(&claude_id));
+}
+
+#[test]
 fn new_providers_follow_agent_picks_and_auto_join() {
     let fixture = fixture(57401);
     let store = &fixture.ctx.gateway;

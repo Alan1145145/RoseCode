@@ -74,7 +74,9 @@ test("Agent 一行一个始终可见（与设计图一致）；点开 Agent 后�
   // 「连接与供应商」（原旧版供应商配置 + 旧版代理设置）紧跟概览，是 Codex 自己的页面：直连用户每天在这里切供应商，
   // 不藏进设置；Codex 设置（启动参数、维护）在设置模式里。
   const sections = text.slice(text.indexOf("const navigationSections"), text.indexOf("const globalNavigationRoutes"));
-  assert.match(sections, /\{ id: "overview", routes: \["overview", "relay"\] \}/);
+  assert.match(sections, /\{ id: "overview", routes: \["overview", "relay", "codexPool", "codexAccess"\] \}/);
+  assert.match(sections, /"claude", "claudePool", "claudeAccess", "claudePatch"/);
+  assert.match(sidebar, /Agent 增强与接入/);
   for (const id of ["overview", "enhance"]) assert.match(sections, new RegExp(`id: "${id}"`));
   assert.doesNotMatch(sections, /"agentSettings"|"relayEnvironment"/);
   assert.match(text, /const settingsModeRoutes = new Set<Route>\(\["settings", "about", "agentSettings", "maintenance", "gatewaySettings",/);
@@ -238,7 +240,7 @@ test("请求日志按 Agent 筛选；网关记录带 agent 字段，没有的算
 
 test("「Codex 连接」页区分网关、本地协议代理与直连，接入后能断开还原", () => {
   const app = functionSource("App");
-  assert.match(app, /<LegacyRelayGatewayHint[\s\S]*onOpenGateway=\{\(\) => void navigate\("gatewayProviders"\)\}/);
+  assert.match(app, /<LegacyRelayGatewayHint[\s\S]*onOpenGateway=\{\(\) => void navigate\("codexPool"\)\}/);
   // 连接方式作为 connection 传进 RelayScreen，只在列表视图显示；旧版代理设置作为 advanced 收进同一页底部。
   assert.match(app, /\{route === "relay" \|\| route === "relayEnvironment" \? \(\n\s*<RelayScreen/);
   assert.match(app, /connection=\{\(\n\s*<LegacyRelayGatewayHint/);
