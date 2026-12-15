@@ -1811,6 +1811,7 @@ fn launcher_official_mix_repairs_only_managed_openai_endpoint() {
     std::fs::write(
         &config_path,
         r#"model_provider = "custom"
+openai_base_url = "http://127.0.0.1:57321/v1"
 
 [model_providers.custom]
 base_url = "https://responses.example.test/v1"
@@ -1831,7 +1832,8 @@ base_url = "https://responses.example.test/v1"
 
     assert!(ensure_active_protocol_proxy_config_in_home(temp.path(), &settings).unwrap());
     let updated = std::fs::read_to_string(config_path).unwrap();
-    assert!(updated.contains(r#"openai_base_url = "http://127.0.0.1:57321/v1""#));
+    assert!(!updated.contains("openai_base_url"));
+    assert!(!ensure_active_protocol_proxy_config_in_home(temp.path(), &settings).unwrap());
     assert!(updated.contains(r#"base_url = "https://responses.example.test/v1""#));
 }
 
@@ -2049,11 +2051,7 @@ fn official_mix_api_profile_does_not_generate_auth_api_key() {
             .config_contents
             .contains(r#"experimental_bearer_token = "sk-mix""#)
     );
-    assert!(
-        profile
-            .config_contents
-            .contains(r#"openai_base_url = "http://127.0.0.1:57321/v1""#)
-    );
+    assert!(!profile.config_contents.contains("openai_base_url"));
 }
 
 #[test]
@@ -5370,7 +5368,7 @@ experimental_bearer_token = "sk-official-mix"
     let config = std::fs::read_to_string(temp.path().join("config.toml")).unwrap();
     assert!(config.contains(r#"experimental_bearer_token = "sk-official-mix""#));
     assert!(config.contains("requires_openai_auth = true"));
-    assert!(config.contains(r#"openai_base_url = "http://127.0.0.1:57321/v1""#));
+    assert!(!config.contains("openai_base_url"));
 }
 
 #[test]

@@ -147,7 +147,6 @@ export function settingsRequireLocalHelper(settings: RelayModelRouteSettings): b
   return active.relayMode === "aggregate"
     || active.protocol === "chatCompletions"
     || (active.relayMode === "pureApi" && active.noAuth === true)
-    || (active.relayMode === "official" && active.officialMixApiKey)
     || independentProxyEnabled(active)
     || webSearchHistoryCompatEnabled(active)
     || localCompactionPromptAtEndEnabled(active)

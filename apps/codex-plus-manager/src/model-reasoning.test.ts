@@ -11,6 +11,9 @@ import {
 } from "./model-reasoning.ts";
 
 describe("model reasoning levels", () => {
+  it("retains persistent as a separate Astra effort", () => {
+    assert.deepEqual(normalizeReasoningLevels(["persistent", "ultra"]), ["ultra", "persistent"]);
+  });
   it("label collapses contiguous runs of three or more canonical levels", () => {
     assert.equal(
       formatReasoningLevelsLabel(["low", "medium", "high", "xhigh", "max"]),

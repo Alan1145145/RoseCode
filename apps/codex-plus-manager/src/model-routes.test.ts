@@ -162,7 +162,7 @@ test("the first active route restarts conservatively even when settings claim a 
   assert.equal(settingsRequireLocalHelper(settings([profile("mixed", {
     relayMode: "official",
     officialMixApiKey: true,
-  })])), true);
+  })])), false);
   assert.equal(settingsRequireLocalHelper(settings([profile("aggregate", {
     relayMode: "aggregate",
   })])), true);

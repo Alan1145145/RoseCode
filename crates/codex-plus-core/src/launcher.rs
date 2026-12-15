@@ -854,8 +854,7 @@ pub fn helper_bind_retry_interval_ms() -> u64 {
 /// 这次启动如果必须占用写进 `config.toml` 的协议代理端口，返回那个端口。
 /// 不需要协议代理时返回 `None`，调用方不应去等一个用不到的端口。
 pub fn required_fixed_helper_port(settings: &BackendSettings) -> Option<u16> {
-    let enabled =
-        relay_protocol_proxy_enabled(settings) || remote_control_provider_proxy_enabled(settings);
+    let enabled = relay_protocol_proxy_enabled(settings);
     enabled.then(crate::protocol_proxy::protocol_proxy_port)
 }
 
@@ -1015,8 +1014,7 @@ where
                 );
             }
         }
-        let protocol_proxy_enabled = relay_protocol_proxy_enabled(&settings)
-            || remote_control_provider_proxy_enabled(&settings);
+        let protocol_proxy_enabled = relay_protocol_proxy_enabled(&settings);
         // issue #2264：重启链路上的模型漂移修复。launcher 不重放完整 apply（那会
         // 覆盖 Codex 在 UI 选择后回写的 live 值），只在 live config 的 model 仍是
         // 工具写入的隐式默认且有未归档目标任务时，对齐到目标任务模型。
@@ -1222,11 +1220,6 @@ fn should_start_isolated_quota_gate(settings: &BackendSettings) -> bool {
 
 fn relay_protocol_proxy_enabled(settings: &BackendSettings) -> bool {
     settings.active_relay_uses_protocol_proxy()
-}
-
-fn remote_control_provider_proxy_enabled(settings: &BackendSettings) -> bool {
-    let profile = settings.active_relay_profile();
-    profile.relay_mode == crate::settings::RelayMode::Official && profile.official_mix_api_key
 }
 
 fn active_relay_profile_is_official_mix(settings: &BackendSettings) -> bool {
@@ -8719,10 +8712,7 @@ mod tests {
             }],
             ..BackendSettings::default()
         };
-        assert_eq!(
-            required_fixed_helper_port(&official_mix),
-            Some(crate::protocol_proxy::protocol_proxy_port())
-        );
+        assert_eq!(required_fixed_helper_port(&official_mix), None);
     }
 
     #[test]

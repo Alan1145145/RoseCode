@@ -44,6 +44,41 @@ fn assert_absolute_managed_pointer(home: &Path, profile_id: &str) {
 }
 
 #[test]
+fn astra_startup_upgrades_legacy_efforts_once_and_respects_overrides() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let mut relay = profile();
+    relay.model = "gpt-6.3-astra".into();
+    relay.model_list = "gpt-6.3-astra[200K]".into();
+    apply_relay_profile_to_home_with_switch_rules(home, &relay, "").unwrap();
+    let original = pointer(home);
+    let mut catalog: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&original).unwrap()).unwrap();
+    let model = &mut catalog["models"][0];
+    assert_eq!(model["supported_reasoning_levels"][6]["effort"], "persistent");
+    assert_eq!(model["supports_reasoning_effort_updates"], true);
+    model["supported_reasoning_levels"].as_array_mut().unwrap().truncate(4);
+    model.as_object_mut().unwrap().remove("supports_reasoning_effort_updates");
+    std::fs::write(&original, serde_json::to_vec(&catalog).unwrap()).unwrap();
+    relay.model_metadata = serde_json::json!({
+        "gpt-6.3-astra": {"supported_reasoning_levels": catalog["models"][0]["supported_reasoning_levels"]}
+    }).to_string();
+    let mut settings = BackendSettings {
+        active_relay_id: relay.id.clone(),
+        relay_profiles: vec![relay],
+        ..Default::default()
+    };
+    assert!(!migrate_managed_model_catalog_pointer_in_home(home, &settings).unwrap());
+    settings.relay_profiles[0].model_metadata.clear();
+    assert!(migrate_managed_model_catalog_pointer_in_home(home, &settings).unwrap());
+    let upgraded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(pointer(home)).unwrap()).unwrap();
+    assert_eq!(upgraded["models"][0]["supported_reasoning_levels"][6]["effort"], "persistent");
+    assert_eq!(upgraded["models"][0]["context_window"], catalog["models"][0]["context_window"]);
+    assert!(!migrate_managed_model_catalog_pointer_in_home(home, &settings).unwrap());
+}
+
+#[test]
 fn generated_model_catalog_pointer_is_absolute() {
     let temp = tempfile::tempdir().unwrap();
     apply_relay_profile_to_home_with_switch_rules(temp.path(), &profile(), "").unwrap();

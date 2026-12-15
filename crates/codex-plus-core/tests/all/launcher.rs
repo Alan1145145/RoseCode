@@ -1458,7 +1458,7 @@ async fn launch_lifecycle_skips_helper_and_injection_when_enhancements_disabled(
 }
 
 #[tokio::test]
-async fn official_mix_responses_profile_starts_fixed_protocol_proxy_without_enhancements() {
+async fn official_mix_responses_profile_stays_direct_without_enhancements() {
     let _state = crate::common::IsolatedTestState::new();
     let temp = tempfile::tempdir().unwrap();
     let app_dir = temp.path().join("Codex.app");
@@ -1498,8 +1498,7 @@ async fn official_mix_responses_profile_starts_fixed_protocol_proxy_without_enha
     assert!(!events.contains(&"remote-control-session-recovery".to_string()));
     assert!(!events.contains(&"provider-sync".to_string()));
     assert!(events.contains(&"select-helper:58123".to_string()));
-    assert!(events.contains(&"start-helper:57321".to_string()));
-    assert!(events.contains(&"shutdown-helper:57321".to_string()));
+    assert!(!events.iter().any(|event| event.starts_with("start-helper:")));
     assert!(!events.iter().any(|event| event.starts_with("inject:")));
 }
 
@@ -1512,6 +1511,7 @@ fn official_mix_responses_settings() -> BackendSettings {
             id: "official-mix".to_string(),
             relay_mode: RelayMode::Official,
             official_mix_api_key: true,
+            strict_responses_reasoning: true,
             hide_official_usage_alert: false,
             protocol: RelayProtocol::Responses,
             ..RelayProfile::default()
@@ -1839,7 +1839,7 @@ async fn pending_remote_control_recovery_runs_without_an_official_mix_profile() 
 }
 
 #[tokio::test]
-async fn official_mix_responses_profile_keeps_proxy_when_profile_switching_is_disabled() {
+async fn official_mix_responses_profile_keeps_explicit_proxy_when_switching_is_disabled() {
     let _state = crate::common::IsolatedTestState::new();
     let temp = tempfile::tempdir().unwrap();
     let app_dir = temp.path().join("Codex.app");
@@ -1854,6 +1854,7 @@ async fn official_mix_responses_profile_keeps_proxy_when_profile_switching_is_di
             id: "official-mix".to_string(),
             relay_mode: RelayMode::Official,
             official_mix_api_key: true,
+            strict_responses_reasoning: true,
             hide_official_usage_alert: false,
             protocol: RelayProtocol::Responses,
             ..RelayProfile::default()

@@ -347,10 +347,9 @@ pub fn ensure_active_protocol_proxy_config_in_home(
     let profile = settings.active_relay_profile();
     let known_managed = managed_proxy_base_urls_for_profile(&profile);
     let transport_uses_proxy = settings.active_relay_transport_uses_protocol_proxy();
-    let openai_identity_uses_proxy = settings.active_relay_session_provider()
-        == RelaySessionProvider::Openai
-        || (profile.relay_mode == crate::settings::RelayMode::Official
-            && profile.official_mix_api_key);
+    // 混合登录仅提供账号身份，只有显式选择 openai 会话才需要接管其地址。
+    let openai_identity_uses_proxy =
+        settings.active_relay_session_provider() == RelaySessionProvider::Openai;
 
     let config_path = home.join("config.toml");
     let existing = match std::fs::read_to_string(&config_path) {
@@ -381,7 +380,7 @@ pub fn ensure_active_protocol_proxy_config_in_home(
     // 旧版本保存过代理地址。当前供应商已改为原生 Responses 时，只修复受管地址，
     // 并保留实时文件中的模型、MCP 和用户自己选择的 endpoint。
     if !gateway_profile && !transport_uses_proxy && !openai_identity_uses_proxy {
-        if profile.relay_mode != RelayMode::Official
+        if (profile.relay_mode != RelayMode::Official || profile.official_mix_api_key)
             && session_provider_id != "openai"
             && parse_toml_document(&profile.config_contents)
                 .is_ok_and(|saved| transport_provider_id == active_or_default_provider_id(&saved))
@@ -4403,14 +4402,29 @@ pub fn migrate_managed_model_catalog_pointer_in_home(
     let mut catalog: Value = serde_json::from_str(&catalog_text).context("解析待升级模型目录失败")?;
     let models = catalog.get_mut("models").and_then(Value::as_array_mut)
         .ok_or_else(|| anyhow::anyhow!("待升级模型目录缺少 models 数组"))?;
-    let mut context_changed = false;
+    let mut catalog_changed = false;
     for model in models {
         if model.get("max_context_window").is_some_and(Value::is_number) {
             model["max_context_window"] = Value::Null;
-            context_changed = true;
+            catalog_changed = true;
+        }
+        // 旧版 Astra 借用了四档通用模板。只升级该形态，保留供应商手选档位。
+        let Some(slug) = model.get("slug").and_then(Value::as_str) else { continue };
+        if slug.eq_ignore_ascii_case("gpt-6.3-astra")
+            && model.get("supported_reasoning_levels").and_then(Value::as_array)
+                .is_some_and(|levels| levels.iter().map(|l| l["effort"].as_str())
+                    .eq(["low", "medium", "high", "xhigh"].map(Some)))
+            && let Ok(overrides) = parse_model_metadata_map(&settings.active_relay_profile().model_metadata)
+            && !model_metadata_override_for_slug(&overrides, slug)
+                .is_some_and(|entry| entry.contains_key("supported_reasoning_levels"))
+            && let Some(metadata) = crate::model_suffix::builtin_model_metadata(slug)
+        {
+            model["supported_reasoning_levels"] = metadata.entry["supported_reasoning_levels"].clone();
+            model["supports_reasoning_effort_updates"] = json!(true);
+            catalog_changed = true;
         }
     }
-    let relative = if context_changed {
+    let relative = if catalog_changed {
         // 旧目录可能正被其他进程读取，也可能是聚合目录的不可变发布产物。
         let migrated_bytes = serde_json::to_vec_pretty(&catalog)?;
         let digest = format!("{:x}", sha2::Sha256::digest(&migrated_bytes));
@@ -6549,9 +6563,7 @@ fn complete_relay_profile_config_with_proxy_port(
     }
     update_remote_control_openai_base_url_with_known(
         &mut doc,
-        uses_openai_provider
-            || (profile.relay_mode == crate::settings::RelayMode::Official
-                && profile.official_mix_api_key),
+        uses_openai_provider,
         managed_openai_base_url(),
         &managed_proxy_base_urls_for_profile(profile),
     );
