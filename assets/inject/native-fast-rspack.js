@@ -1,18 +1,27 @@
 (() => {
   const root = typeof window === "object" ? window : {};
   const id = "[A-Za-z_$][\\w$]*";
-  const call = `\\(0,${id}\\.${id}\\)`;
+  const call = `(?:\\(0,${id}\\.${id}\\)|${id}\\.${id})`;
   const literal = '"[A-Za-z]\\w*"';
   const allow = (host, auth) => `window.__codexPlusNativeFastUnlock?.runtime?.allow?.(${host},${auth})===true`;
   const gates = [
     {
       kind: "ui-access",
-      pattern: [
+      patterns: [[
         `(?<host>${id})=${id}\\?\\.hostId\\?\\?${id},(?<identity>${id})=${call}\\(\\k<host>\\),`,
         `(?<variable>${id})=(?<gate>\\k<identity>\\?\\.authMethod==="chatgpt"\\|\\|\\k<identity>\\?\\.authMethod==="personalAccessToken"(?:\\|\\|\\k<identity>\\?\\.authMethod===${literal})*),`,
         `(?<method>${id})=\\k<identity>\\?\\.authMethod\\?\\?null;[^{}]{0,300}\\{authMethod:\\k<method>,hostId:\\k<host>\\}`,
         `[^]{0,1500}?serviceTierAccess:`,
-      ].join(""),
+      ].join(""), [
+        // 26.1212 将身份比较提取成函数，并缓存该函数的返回值。
+        `(?<host>${id})=${id}\\?\\.hostId\\?\\?${id},(?<identity>${id})=${call}\\(\\k<host>\\),(?<auth>${id})=\\k<identity>\\?\\.authMethod;`,
+        `[^{}]{0,200}?\\((?<variable>${id})=(?<gate>(?<checker>${id})\\(\\k<auth>\\)),[^{}]{0,200};`,
+        `let ${id}=${id},(?<method>${id})=\\k<identity>\\?\\.authMethod\\?\\?null;[^{}]{0,300}\\{authMethod:\\k<method>,hostId:\\k<host>\\}`,
+        `[^]{0,1500}?serviceTierAccess:`,
+      ].join("")],
+      validate: (g, source) => !g.checker || new RegExp(
+        `function ${g.checker.replace(/\$/g, "\\$")}\\((?<arg>${id})\\)\\{return"chatgpt"===\\k<arg>\\|\\|"personalAccessToken"===\\k<arg>(?:\\|\\|${literal}===\\k<arg>)*\\}`,
+      ).test(source),
       distinct: ["host", "identity"],
       replacement: g => `(${g.gate}||${allow(g.host, `${g.identity}?.authMethod`)})`,
     },
@@ -32,10 +41,10 @@
       pattern: [
         `function\\((?<manager>${id}),\\{runtime:(?<runtime>${id})\\},(?<before>${id}),${id}\\)\\{let (?<pending>${id})=null;`,
         `return\\{async readServiceTier\\((?<model>${id})\\)\\{for\\(;null!=\\k<pending>;\\)await \\k<pending>\\.catch\\(\\(\\)=>void 0\\);`,
-        `return \\k<before>\\(\\),(?:${id}|async function\\(${id},${id},${id},${id}\\)\\{[^]{0,1800}?\\})\\(\\k<manager>\\.requestClient,\\k<manager>\\.logger,\\k<model>,async\\(\\)=>\\{`,
+        `return \\k<before>\\(\\),(?:${id}|async function\\(${id},${id},${id},${id}(?:,${id})?\\)\\{[^]{0,1800}?\\})\\(\\k<manager>\\.requestClient,\\k<manager>\\.logger,(?:\\k<model>|\\k<manager>\\.getConversation\\(\\k<model>\\)\\?\\.latestModel\\|\\|null),async\\(\\)=>\\{`,
         `if\\("local"===\\k<manager>\\.getHostId\\(\\)&&await \\k<runtime>\\.isUsingCopilotInference\\(\\)\\)return!1;`,
         `let (?<result>${id})=await \\k<manager>\\.getAccount\\(\\{priority:"critical"\\}\\);`,
-        `return (?<gate>\\k<result>\\.account\\?\\.type==="chatgpt"(?:\\|\\|\\k<result>\\.account\\?\\.type===${literal})*)\\}\\)\\},async writeServiceTier\\(`,
+        `return (?<gate>\\k<result>\\.account\\?\\.type==="chatgpt"(?:\\|\\|\\k<result>\\.account\\?\\.type===${literal})*)\\}(?:,\\k<manager>\\.getThreadModelProvider\\(\\k<model>\\))?\\)\\},async writeServiceTier\\(`,
       ].join(""),
       distinct: ["manager", "result"],
       replacement: g => `(${g.gate}||${allow(`${g.manager}.getHostId()`, `${g.result}.account?.type`)})`,
@@ -48,9 +57,9 @@
         [`let\\[${id},${id}\\]=await Promise\\.all\\(\\[\\(async\\(\\)=>\\{`, `\\}\\)\\(\\),`],
       ].map(([start, end]) => [
         `function\\((?<manager>${id}),\\{settings:(?<settings>${id}),storage:${id},filesystem:${id},runtime:(?<runtime>${id})\\},(?<readDefault>${id}),${id},${id}\\)\\{`,
-        `return async\\(${id},(?<message>${id})\\)=>\\{let (?<options>${id})=\\k<message>\\.submissionOptions,${id}=\\k<message>\\.context\\.workPermissions,${id}=null!=${id},`,
+        `return async\\((?<conversation>${id}),(?<message>${id})\\)=>\\{(?:if\\([^;]{0,200}\\)return\\{status:"paused",reason:"interactive-preparation-required"\\};)?let (?<options>${id})=\\k<message>\\.submissionOptions,${id}=\\k<message>\\.context\\.workPermissions,${id}=null!=${id},`,
         `(?<host>${id})=\\k<options>\\?\\.executionHostId\\?\\?\\k<manager>\\.getHostId\\(\\);`,
-        `[^]{0,2400}?${start}if\\(null==\\k<options>\\)return \\k<readDefault>\\(${id}\\?\\.latestModel\\|\\|null\\);`,
+        `[^]{0,2400}?${start}if\\(null==\\k<options>\\)return \\k<readDefault>\\((?:${id}\\?\\.latestModel\\|\\|null|\\k<conversation>)\\);`,
         `if\\(null==\\k<options>\\.serviceTier\\)return null;let\\{account:(?<account>${id})\\}=await \\k<manager>\\.getAccount\\(\\{priority:"critical"\\}\\);`,
         `return (?<gate>\\k<account>\\?\\.type==="chatgpt"(?:\\|\\|\\k<account>\\?\\.type===${literal})*)\\?\\k<options>\\.serviceTier:null${end}\\k<options>\\?\\.usePermissionSelection\\?\\?\\k<settings>\\.readPermissionRefreshEnabled\\(\\)\\]\\)`,
       ].join("")),
@@ -94,6 +103,9 @@
     const diagnostics = { reason: "ready", matches: {} };
     const failed = reason => ({ ok: false, factories: [], diagnostics: { ...diagnostics, reason } });
     if (!Array.isArray(factories) || !factories.length || factories.length > 64) return failed("invalid-factories");
+    // 新版部分工厂是匿名函数，toString 不带模块键；统一成对象方法后再匹配、输出。
+    factories = factories.map(factory => factory && typeof factory.source === "string"
+      ? { ...factory, source: factory.source.replace(/^function\(/, `${factory.key}(`) } : factory);
     const keys = new Set();
     let bytes = 0;
     for (const factory of factories) {
@@ -113,6 +125,7 @@
       if (matches.length !== 1) continue;
       const { factory, match } = matches[0];
       const g = match.groups;
+      if (gate.validate && !gate.validate(g, factory.source)) return failed("unsupported-shape");
       const bindings = gate.distinct.map(name => g[name]);
       if (new Set(bindings).size !== bindings.length) return failed("shadowed-bindings");
       const offset = match[0].indexOf(g.gate);

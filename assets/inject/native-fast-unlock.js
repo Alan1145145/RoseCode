@@ -821,7 +821,8 @@
       } catch {
         return false;
       }
-    }).slice(0, 4);
+    });
+    // 新版入口前有多个预加载脚本，runtime 可能排在第六个；不能先截断再识别。
     const rspack = root.__codexPlusNativeFastRspack;
     if (runtime.status().enabled && rspack) {
       const candidates = [];

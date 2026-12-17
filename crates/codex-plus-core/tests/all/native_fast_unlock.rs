@@ -15,3 +15,20 @@ fn native_fast_unlock_preserves_requirements_and_existing_auth_paths() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn native_fast_unlock_supports_rspack_factories_and_current_entry_layout() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/inject/native-fast-rspack.test.cjs");
+    let output = Command::new("node")
+        .arg("--test")
+        .arg(path)
+        .output()
+        .expect("node is required for renderer tests");
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

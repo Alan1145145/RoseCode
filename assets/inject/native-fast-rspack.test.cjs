@@ -26,6 +26,22 @@ const inlineFixtures = () => fixtures().map(({ key, source }) => {
   };
 });
 
+// 26.1212：身份 helper、成员直接调用、匿名工厂、按会话读取默认档位。
+const currentFixtures = () => inlineFixtures().map(({ key, source }) => {
+  if (key === "UI") {
+    source = 'UI(e,t,n){function supported(auth){return"chatgpt"===auth||"personalAccessToken"===auth||"amazonBedrock"===auth}function access(arg){let cache=[Symbol()],allowed,fallback="local",host=arg?.hostId??fallback,identity=n.account(host),auth=identity?.authMethod;cache[0]!==auth?(allowed=supported(auth),cache[0]=auth,cache[1]=allowed):allowed=cache[1];let enabled=allowed,method=identity?.authMethod??null;let query={authMethod:method,hostId:host};return{serviceTierAccess:enabled?{fast:true}:null}}e.exports=access}';
+  }
+  if (key === "Queue") {
+    source = source.replace(/^Queue\(/, "function(")
+      .replace("async function(client,logger,model,eligible)", "async function(client,logger,model,eligible,provider)")
+      .replace("manager.logger,model,async", "manager.logger,manager.getConversation(model)?.latestModel||null,async")
+      .replace('result.account?.type==="amazonBedrock"})', 'result.account?.type==="amazonBedrock"},manager.getThreadModelProvider(model))')
+      .replace("return async(conversation,message)=>{let", 'return async(conversation,message)=>{if(message.context.interactive)return{status:"paused",reason:"interactive-preparation-required"};let')
+      .replace("readDefault(conversation?.latestModel||null)", "readDefault(conversation)");
+  }
+  return { key, source: source.replace(/\(0,n\.(\w+)\)/g, "n.$1") };
+});
+
 function load(source, window, dependency) {
   const key = source.slice(0, source.indexOf("("));
   const factory = vm.runInNewContext(`({${source}})`, { window })[key];
@@ -78,6 +94,26 @@ test("Rspack supports inlined gates and rejects ambiguity across old and new sha
   }
 });
 
+test("Rspack supports cached identity helpers and anonymous factories without broadening gates", () => {
+  const result = rspack.planFactories(currentFixtures());
+  assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+  assert.deepEqual(Object.values(result.diagnostics.matches), [1, 1, 1, 1]);
+  for (const factory of result.factories) new vm.Script(`({${factory.source}})`);
+  for (const [key, before, after] of [
+    ["UI", 'return"chatgpt"===auth', 'return"copilot"===auth'],
+    ["UI", "hostId:host", "hostId:other"],
+    ["Queue", "manager.getThreadModelProvider(model)", "other.getThreadModelProvider(model)"],
+    ["Queue", "manager.getConversation(model)", "other.getConversation(model)"],
+    ["Queue", "readDefault(conversation)", "readDefault(other)"],
+    ["Queue", "await runtime.isUsingCopilotInference()", "await other.isUsingCopilotInference()"],
+  ]) {
+    const changed = currentFixtures().map(f => f.key === key ? { ...f, source: f.source.replace(before, after) } : f);
+    assert.equal(rspack.planFactories(changed).ok, false, before);
+  }
+  const duplicate = { key: "Other", source: fixtures()[0].source.replace(/^UI/, "Other") };
+  assert.equal(rspack.planFactories([...currentFixtures(), duplicate]).diagnostics.reason, "ambiguous-gates");
+});
+
 test("Rspack factory discovery keeps originals on re-prepare without executing modules", async () => {
   const source = 'const original=({UI(e,t){throw Error("readServiceTier must not execute")}}).UI;const replacement=({UI(e,t){throw Error("patched factory must not execute")}}).UI;replacement.__codexPlusNativeFastOriginal=original;export const __webpack_require__={m:{UI:replacement,ignored:()=>null}};';
   const found = await rspack.readFactories('data:text/javascript,' + encodeURIComponent(source), 1);
@@ -102,7 +138,7 @@ test("Rspack rejects invalid, shadowed and already patched factories", () => {
   }
 });
 
-for (const [shape, makeFixtures] of [["legacy", fixtures], ["inlined", inlineFixtures]]) {
+for (const [shape, makeFixtures] of [["legacy", fixtures], ["inlined", inlineFixtures], ["current", currentFixtures]]) {
   test(`Rspack ${shape} UI and request access preserve auth, host and opt-in boundaries`, async () => {
     const factories = rspack.planFactories(makeFixtures()).factories;
     for (const enabled of [true, false]) for (const localApi of [true, false]) {
@@ -127,7 +163,7 @@ for (const [shape, makeFixtures] of [["legacy", fixtures], ["inlined", inlineFix
     for (const enabled of [true, false]) for (const copilot of [true, false]) for (const host of ["local", "remote"]) {
       const queue = load(source, context(enabled), { read: async (client, logger, model, eligible) => await eligible() ? "priority" : null });
       let reads = 0;
-      const manager = { getHostId: () => host, getAccount: async () => { reads++; return { account: { type: "apiKey" } }; } };
+      const manager = { getHostId: () => host, getConversation: () => ({ latestModel: "model" }), getThreadModelProvider: () => "provider", getAccount: async () => { reads++; return { account: { type: "apiKey" } }; } };
       const deps = { runtime: { isUsingCopilotInference: async () => copilot }, settings: { readPermissionRefreshEnabled: () => true } };
       const expected = enabled && host === "local" && !copilot;
       assert.equal(await queue.defaults(manager, deps, () => {}).readServiceTier("model"), expected ? "priority" : null);
@@ -143,7 +179,7 @@ for (const [shape, makeFixtures] of [["legacy", fixtures], ["inlined", inlineFix
     }
     const queue = load(source, context(true, true), { read: async (client, logger, model, eligible) => await eligible() ? "priority" : null });
     for (const auth of ["chatgpt", "amazonBedrock", null]) {
-      const manager = { getHostId: () => "local", getAccount: async () => ({ account: auth == null ? null : { type: auth } }) };
+      const manager = { getHostId: () => "local", getConversation: () => ({ latestModel: "model" }), getThreadModelProvider: () => "provider", getAccount: async () => ({ account: auth == null ? null : { type: auth } }) };
       const deps = { runtime: { isUsingCopilotInference: async () => false }, settings: { readPermissionRefreshEnabled: () => true } };
       assert.equal(await queue.defaults(manager, deps, () => {}).readServiceTier("model"), "priority");
       assert.equal(await queue.explicit(manager, deps, () => null)({}, { submissionOptions: { serviceTier: "priority" }, context: {} }), "priority");
@@ -229,6 +265,16 @@ test("Rspack document preparation discovers numbered entries and preserves the i
   assert.equal(inlined.ok, true, JSON.stringify(inlined.diagnostics));
   assert.equal(inlined.modules[0].url, support);
   assert.deepEqual(Object.values(inlined.diagnostics.matches), [1, 1, 1, 1]);
+
+  // runtime 排在六个脚本的最后，前五个是预加载依赖；不应漏掉或执行它们。
+  const preloads = Array.from({ length: 5 }, (_, i) => `app://-/assets/${100 + i}.abc.js`);
+  const current = await api.prepareDocumentModules({
+    ...options, document: { scripts: [...preloads, url].map(src => ({ src })) },
+    fetchText: async value => preloads.includes(value) ? "export const preload=true;" : value === url ? reorderedRuntimeSource : chunkSource,
+    readRspackFactories: async () => currentFixtures(),
+  });
+  assert.equal(current.ok, true, JSON.stringify(current.diagnostics));
+  assert.deepEqual(Object.values(current.diagnostics.matches), [1, 1, 1, 1]);
 
   for (const expression of ['import("../"+other.u(id))', 'import("../"+require.u(id+1))', 'import(name)', 'import("../../"+require.u(id))']) {
     const result = await api.prepareDocumentModules({ ...options, fetchText: async value => value === url ? runtimeSource : chunkSource + `function load(id){return ${expression}}` });
