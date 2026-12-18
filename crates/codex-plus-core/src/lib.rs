@@ -84,6 +84,7 @@ pub mod ports;
 pub mod plugin_market;
 pub mod protocol_proxy;
 pub mod provider_import;
+pub mod provider_selection;
 pub mod proxy;
 pub mod relay_billing;
 pub mod relay_config;

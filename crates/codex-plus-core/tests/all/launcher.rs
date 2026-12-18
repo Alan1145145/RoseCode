@@ -2162,6 +2162,7 @@ async fn launch_starts_helper_when_chat_protocol_proxy_is_enabled() {
             relay_mode: codex_plus_core::settings::RelayMode::MixedApi,
             official_mix_api_key: false,
             official_account_ref: String::new(),
+            official_channel_source_id: String::new(),
             no_auth: false,
             hide_official_usage_alert: false,
             test_model: String::new(),

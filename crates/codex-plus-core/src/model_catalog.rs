@@ -51,6 +51,10 @@ pub async fn read_codex_model_catalog() -> Value {
             let catalog = if let Some(aggregate) = crate::aggregate_catalog::active_model_aggregation(&settings) {
                 crate::aggregate_catalog::catalog_summary(&home, &settings, &aggregate)
                     .unwrap_or_else(|_| relay_profile_model_catalog_value(&home, &profile))
+            } else if settings.relay_profiles_enabled
+                && let Some(native) = native_official_model_catalog(&home, &profile)
+            {
+                return model_catalog_with_prices(native, Some(&settings), &home);
             } else {
                 relay_profile_model_catalog_value(&home, &profile)
             };
@@ -97,6 +101,9 @@ pub async fn read_codex_model_catalog() -> Value {
 /// 给目录里每个模型附上公开价格表的单价（`codex_plus_price`），前端模型选择器按它画价格条。
 /// 只读本地缓存的价格表，不阻塞路由；没有缓存时后台预热，本次不带价格。
 fn model_catalog_with_prices(mut catalog: Value, settings: Option<&BackendSettings>, home: &Path) -> Value {
+    if let Some(settings) = settings {
+        catalog["providerChoices"] = crate::provider_selection::choices(settings, home);
+    }
     catalog["runtimeContext"] = runtime_context_value(home).unwrap_or_else(|error| {
         json!({ "status": "failed", "message": format!("{error:#}") })
     });
@@ -348,6 +355,32 @@ fn warm_price_catalog() {
     });
 }
 
+// 移植自上游 v2.9.13：纯官方目录交回 Codex，避免导入时的模型快照遮掉官方新模型。
+fn native_official_model_catalog(home: &Path, profile: &RelayProfile) -> Option<Value> {
+    if !crate::relay_config::uses_native_official_catalog(profile) {
+        return None;
+    }
+    let saved = crate::relay_config::relay_profile_model(profile);
+    if profile.model_list.split(['\r', '\n', ',']).map(str::trim)
+        .any(|name| !name.is_empty() && name != saved)
+    {
+        return None;
+    }
+    let (live, effective, _) = load_codex_config(&home.join("config.toml"));
+    if effective.contains_key("model_catalog_json") || effective.contains_key("model_provider") {
+        return None;
+    }
+    Some(json!({
+        "status": "not_applied", "path": home.join("config.toml").to_string_lossy(),
+        "service_tier": service_tier_value(&effective),
+        "model": "", "effective_config_model": live.effective_model,
+        "model_provider": profile.id, "codex_model_provider": "",
+        "provider_name": profile.name, "default_model": "",
+        "models": [], "modelMetadata": {}, "sources": [],
+        "responses_api": responses_api_status("unknown", "", "")
+    }))
+}
+
 fn relay_profile_model_catalog_value(home: &Path, profile: &RelayProfile) -> Value {
     let models = relay_profile_model_ids(profile);
     let model = profile.model.trim().to_string();
@@ -441,7 +474,7 @@ pub fn codex_model_provider_for_relay_profile(home: &Path, profile: &RelayProfil
     string_value(live_config.root.get("model_provider"))
 }
 
-fn relay_profile_model_ids(profile: &RelayProfile) -> Vec<String> {
+pub(crate) fn relay_profile_model_ids(profile: &RelayProfile) -> Vec<String> {
     unique_strings(
         profile
             .model_list
@@ -530,6 +563,16 @@ fn relay_profile_model_ui_metadata_map(profile: &RelayProfile, models: &[String]
             .unwrap_or_default();
     let fallback = crate::model_suffix::parse_window_token(&profile.context_window);
     for model in models {
+        let entry = metadata.entry(model.clone()).or_insert_with(|| json!({}));
+        entry["codex_plus_group_id"] = json!(profile.id);
+        entry["codex_plus_group"] = json!(if profile.name.trim().is_empty() {
+            &profile.id
+        } else {
+            &profile.name
+        });
+        if entry.get("displayName").is_none() && entry.get("display_name").is_none() {
+            entry["displayName"] = json!(model);
+        }
         let manual = crate::model_suffix::lookup_model_map(&windows, model)
             .and_then(|token| crate::model_suffix::parse_window_token(token));
         if let Some(window) = manual {
@@ -1659,6 +1702,38 @@ mod model_fetch_tests {
     use super::*;
 
     #[test]
+    fn native_official_directory_does_not_reinject_old_api_names() {
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("config.toml"), "model = 'gpt-official'\n").unwrap();
+        let mut profile = RelayProfile {
+            model_list: "gpt-official".into(),
+            config_contents: "model = 'gpt-official'\n".into(),
+            ..RelayProfile::default()
+        };
+        let catalog = native_official_model_catalog(home.path(), &profile).unwrap();
+        assert_eq!(catalog["models"], json!([]));
+        assert_eq!(catalog["effective_config_model"], "gpt-official");
+        profile.official_mix_api_key = true;
+        assert!(native_official_model_catalog(home.path(), &profile).is_none());
+    }
+
+    #[test]
+    fn direct_catalog_tags_known_and_custom_models_with_provider_identity() {
+        let profile = RelayProfile {
+            id: "vendor-a".into(), name: "供应商 A".into(),
+            model_list: "gpt-6.3-astra\ncustom-only".into(),
+            ..RelayProfile::default()
+        };
+        let models = relay_profile_model_ids(&profile);
+        let metadata = relay_profile_model_ui_metadata_map(&profile, &models);
+        for model in models {
+            assert_eq!(metadata[&model]["codex_plus_group_id"], "vendor-a");
+            assert_eq!(metadata[&model]["codex_plus_group"], "供应商 A");
+            assert!(metadata[&model].get("displayName").is_some() || metadata[&model].get("display_name").is_some());
+        }
+    }
+
+    #[test]
     fn relay_profile_model_catalog_keeps_configured_default_after_model_list_sorting() {
         let profile = RelayProfile {
             model: "qwen3-coder".into(),
@@ -1748,7 +1823,10 @@ mod model_fetch_tests {
         assert_eq!(metadata["gpt-5.4"]["prioritySupportOverride"], false);
         assert_eq!(metadata["grok-custom"]["serviceTiers"][0]["id"], "flex");
         assert_eq!(metadata["grok-custom"]["serviceTiers"][1]["id"], "priority");
-        assert!(metadata.get("grok-unknown").is_none());
+        // 未知模型也携带供应商归属，但不能因此获得其它模型的优先级能力。
+        assert_eq!(metadata["grok-unknown"]["codex_plus_group_id"], profile.id);
+        assert!(metadata["grok-unknown"].get("prioritySupportOverride").is_none());
+        assert!(metadata["grok-unknown"].get("serviceTiers").is_none());
         assert!(metadata["grok-custom"].get("codex_plus_fast_support").is_none());
     }
 

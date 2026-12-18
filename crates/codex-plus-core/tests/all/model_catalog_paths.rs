@@ -86,6 +86,34 @@ fn generated_model_catalog_pointer_is_absolute() {
 }
 
 #[test]
+fn official_startup_unpins_only_its_own_implicit_catalog() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let mut profile = RelayProfile {
+        id: "official-account".into(), model: "gpt-5".into(), model_list: "gpt-5".into(),
+        ..Default::default()
+    };
+    let catalog_path = home.join("model-catalogs/official-account.json");
+    std::fs::create_dir_all(catalog_path.parent().unwrap()).unwrap();
+    let catalog = r#"{"models":[{"slug":"gpt-5"}]}"#;
+    std::fs::write(&catalog_path, catalog).unwrap();
+    let settings = |profile: RelayProfile| BackendSettings {
+        relay_profiles_enabled: true, active_relay_id: profile.id.clone(),
+        relay_profiles: vec![profile], ..Default::default()
+    };
+    write_pointer(home, Path::new("model-catalogs/official-account.json"));
+    assert!(migrate_managed_model_catalog_pointer_in_home(home, &settings(profile.clone())).unwrap());
+    assert!(!std::fs::read_to_string(home.join("config.toml")).unwrap().contains("model_catalog_json"));
+    assert_eq!(std::fs::read_to_string(&catalog_path).unwrap(), catalog);
+    assert!(!migrate_managed_model_catalog_pointer_in_home(home, &settings(profile.clone())).unwrap());
+    profile.model_list = "gpt-5[200K]".into();
+    write_pointer(home, &catalog_path);
+    migrate_managed_model_catalog_pointer_in_home(home, &settings(profile)).unwrap();
+    assert!(std::fs::read_to_string(home.join("config.toml")).unwrap().contains("model_catalog_json"));
+    assert_eq!(std::fs::read_to_string(&catalog_path).unwrap(), catalog);
+}
+
+#[test]
 fn wsl_catalog_paths_survive_apply_and_startup_migration() {
     let temp = tempfile::tempdir().unwrap();
     let config = "[desktop]\nrunCodexInWindowsSubsystemForLinux = true\n";

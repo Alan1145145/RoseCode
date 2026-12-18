@@ -73,6 +73,10 @@ pub trait BridgeSettingsService: Send + Sync {
     async fn get_settings(&self) -> anyhow::Result<BackendSettings>;
     async fn set_settings(&self, payload: Value) -> anyhow::Result<BackendSettings>;
 
+    async fn select_relay_profile(&self, _payload: Value) -> anyhow::Result<BackendSettings> {
+        anyhow::bail!("此连接不支持供应商切换")
+    }
+
     async fn codex_app_version(&self) -> anyhow::Result<String> {
         Ok(String::new())
     }
@@ -383,6 +387,14 @@ pub async fn handle_bridge_request(
         },
         "/dictation/cancel" => {
             crate::dictation::cancel_bridge(&payload).map_err(anyhow::Error::from)
+        }
+        // 内置模型菜单专用写路由，不加入第三方拓展白名单。
+        "/relay-profile/select" => {
+            let result = ctx.settings.select_relay_profile(payload.clone()).await;
+            if result.is_ok() {
+                crate::settings::notify_external_settings_change();
+            }
+            settings_value(&ctx, result).await
         }
         "/settings/set" => {
             let result = ctx.settings.set_settings(payload.clone()).await;
@@ -811,6 +823,18 @@ impl BridgeSettingsService for CoreSettingsService {
 
     async fn set_settings(&self, payload: Value) -> anyhow::Result<BackendSettings> {
         self.store.update(payload)
+    }
+
+    async fn select_relay_profile(&self, payload: Value) -> anyhow::Result<BackendSettings> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::provider_selection::select_in_home(
+                &store, &crate::codex_home::default_codex_home_dir(),
+                payload.get("profileId").and_then(Value::as_str).unwrap_or_default(),
+                payload.get("channel").and_then(Value::as_str).unwrap_or_default(),
+                payload.get("model").and_then(Value::as_str).unwrap_or_default(),
+            )
+        }).await?
     }
 
     async fn codex_app_version(&self) -> anyhow::Result<String> {
@@ -1252,6 +1276,12 @@ fn model_catalog_fingerprint(settings: &BackendSettings) -> String {
         crate::relay_rotation::member_relay_ready(profile).hash(hasher);
     };
     settings.relay_profiles_enabled.hash(&mut hasher);
+    // 直连菜单同时展示其它供应商，名称/模型/通道变更也需要刷新目录。
+    for choice in &settings.relay_profiles {
+        (&choice.id, &choice.name, &choice.model_list, &choice.model,
+            crate::official_login::is_official_login_profile(choice),
+            choice.official_mix_api_key).hash(&mut hasher);
+    }
     hash_profile(&profile, &mut hasher);
     aggregate
         .as_ref()
@@ -1295,6 +1325,7 @@ fn model_catalog_source_identity(settings: &BackendSettings) -> String {
             crate::settings::RelayMode::PureApi => "pureApi",
             crate::settings::RelayMode::Aggregate => "aggregate",
         },
+        if profile.official_mix_api_key { "mixed" } else { "single" },
     ] {
         hasher.update(value.as_bytes());
         hasher.update([0]);
@@ -1360,6 +1391,26 @@ fn managed_session_connection(settings: &BackendSettings) -> Value {
             crate::protocol_proxy::protocol_proxy_port()
         ),
     })
+}
+
+#[cfg(test)]
+mod provider_catalog_tests {
+    use super::*;
+
+    #[test]
+    fn other_provider_models_and_billing_channel_invalidate_catalog() {
+        let mut settings = BackendSettings::default();
+        let mut other = crate::settings::RelayProfile::default();
+        other.id = "other".into();
+        settings.relay_profiles.push(other);
+        let before = model_catalog_fingerprint(&settings);
+        settings.relay_profiles.last_mut().unwrap().model_list = "new-model".into();
+        assert_ne!(before, model_catalog_fingerprint(&settings));
+        let before = model_catalog_source_identity(&settings);
+        let active = settings.active_relay_id.clone();
+        settings.relay_profiles.iter_mut().find(|p| p.id == active).unwrap().official_mix_api_key = true;
+        assert_ne!(before, model_catalog_source_identity(&settings));
+    }
 }
 
 #[cfg(test)]

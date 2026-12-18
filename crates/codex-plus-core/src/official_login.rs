@@ -279,7 +279,7 @@ pub fn is_lent_to_codex(profile: &RelayProfile) -> bool {
 /// 同一账号时优先使用 live 凭据：Codex 客户端每次使用都会刷新并轮换
 /// refresh token，live 代际比快照新。账号不一致或 live 缺少 refresh token
 /// 而快照有时，保留快照。
-fn prefer_live_auth(stored: &str, live: Option<&str>) -> String {
+pub(crate) fn prefer_live_auth(stored: &str, live: Option<&str>) -> String {
     let Some(live) = live else {
         return stored.to_string();
     };

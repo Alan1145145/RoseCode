@@ -2298,6 +2298,8 @@ fn sanitize_official_profile_table(table: &mut dyn TableLike) {
         "model_providers",
         "model_catalog_json",
         "base_url",
+        "openai_base_url",
+        "chatgpt_base_url",
         "env_key",
         "requires_openai_auth",
         "OPENAI_API_KEY",
@@ -2333,6 +2335,7 @@ pub(crate) fn apply_official_profile_to_home(
     .iter()
     .any(|value| !value.trim().is_empty());
     if profile.config_contents.trim().is_empty()
+        && profile.official_channel_source_id.is_empty()
         && (!profile.use_common_config || common_config.trim().is_empty())
         && !has_explicit_model_settings
     {
@@ -2367,7 +2370,11 @@ pub(crate) fn apply_official_profile_to_home(
     )?;
     with_model_catalog_rollback(home, profile, || {
         // 旧API目录指针已移除；仍按本官方profile明确声明的窗口/元数据重新生成。
-        let config = apply_model_catalog_to_config_with_live_policy(home, profile, &config, false)?;
+        let config = if uses_native_official_catalog(profile) {
+            config
+        } else {
+            apply_model_catalog_to_config_with_live_policy(home, profile, &config, false)?
+        };
         let auth = official_profile_auth_for_switch(home, &profile.auth_contents)?;
         // 空配置是官方默认模式的合法状态，不能经过API入口的非空断言。
         let backup_path = write_codex_live_atomic(home, Some(&config), Some(auth.as_bytes()))?;
@@ -4436,6 +4443,17 @@ pub fn migrate_managed_model_catalog_pointer_in_home(
             return Ok(false);
         }
     }
+    // 只解除纯官方账号自己生成的静态目录，保留外部目录和显式窗口覆写。
+    let profile = settings.active_relay_profile();
+    if uses_native_official_catalog(&profile)
+        && active_provider_id(&doc).is_none()
+        && filename == std::ffi::OsStr::new(&format!("{}.json", sanitize_catalog_filename(&profile.id)))
+    {
+        doc.remove("model_catalog_json");
+        crate::settings::atomic_write(&config_path, doc.to_string().as_bytes())
+            .context("恢复官方模型目录失败")?;
+        return Ok(true);
+    }
     let catalog_text = std::fs::read_to_string(&catalog_path).context("读取待升级模型目录失败")?;
     let mut catalog: Value = serde_json::from_str(&catalog_text).context("解析待升级模型目录失败")?;
     let models = catalog.get_mut("models").and_then(Value::as_array_mut)
@@ -4491,6 +4509,21 @@ pub fn migrate_managed_model_catalog_pointer_in_home(
     crate::settings::atomic_write(&config_path, doc.to_string().as_bytes())
         .context("更新升级后的模型目录指针失败")?;
     Ok(true)
+}
+
+/// 移植上游 #3734：只有显式窗口/元数据覆写才为纯官方账号生成静态目录。
+pub(crate) fn uses_native_official_catalog(profile: &RelayProfile) -> bool {
+    crate::official_login::is_official_login_profile(profile)
+        && profile.model_insert_mode == crate::settings::RelayModelInsertMode::Patch
+        && !profile.disable_tool_search
+        && !profile.model_list.contains('[')
+        && !profile.model.contains('[')
+        && (profile.model_list.trim().is_empty()
+            || (profile.context_window.trim().is_empty()
+                && !matches!(profile.multi_agent.trim(), "v1" | "v2")))
+        && [&profile.model_windows, &profile.model_auto_compact, &profile.model_metadata]
+            .iter()
+            .all(|field| matches!(field.trim(), "" | "{}"))
 }
 
 fn apply_model_catalog_to_config_with_live_policy(

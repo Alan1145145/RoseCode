@@ -5,6 +5,9 @@
 
 // Plain strings: t("中文") -> EN_PLAIN["中文"].
 export const EN_PLAIN: Record<string, string> = {
+  "登录订阅，或添加厂商 API、中转站的 Key。": "Sign in to a subscription, or add API keys from vendors or relays.",
+  "登录即可，无需密钥": "Sign in, no API key required",
+  "选择模式后点击保存；仅影响当前供应商的模型拉取、测试和请求。": "Choose a mode and save. This applies to model discovery, tests, and requests for this provider.",
   "此仓库尚无已发布版本": "This repository has no published releases yet",
   "原作者：BigPizzaV3 及 CodexPlusPlus 贡献者": "Original authors: BigPizzaV3 and CodexPlusPlus contributors",
   "基于 CodexPlusPlus": "Based on CodexPlusPlus",

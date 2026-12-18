@@ -10730,8 +10730,7 @@ fn relay_switch_payload(
 }
 
 fn relay_switch_mutex() -> &'static Mutex<()> {
-    static RELAY_SWITCH_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    RELAY_SWITCH_LOCK.get_or_init(|| Mutex::new(()))
+    codex_plus_core::provider_selection::switch_mutex()
 }
 
 fn empty_context_entries() -> codex_plus_core::relay_config::CodexContextEntries {

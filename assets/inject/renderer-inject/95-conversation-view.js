@@ -249,9 +249,10 @@
     const aggregateMixed = officialUsageAggregateMixed(profile);
     const gateway = String(profile?.id || "") === "codex-plus-gateway";
     const official = String(profile?.relayMode || "") === "official" || aggregateMixed || gateway;
-    const mixed = aggregateMixed || gateway || (official && profile?.officialMixApiKey === true);
+    const mixed = aggregateMixed || gateway || profile?.relayMode === "mixedApi"
+      || (official && profile?.officialMixApiKey === true);
     const policy = {
-      official,
+      official: official || profile?.relayMode === "mixedApi",
       hideAlerts: mixed,
       unlockSend: mixed,
     };

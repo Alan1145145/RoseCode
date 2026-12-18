@@ -10,7 +10,7 @@
 }
 :root[data-rosecode-ui] .shell.rosecode-ui .screen[data-claude-workspace] { padding-bottom: 22px; }
 :root[data-rosecode-ui] .shell.rosecode-ui .claude-workspace { gap: 14px; }
-:root[data-rosecode-ui] .shell.rosecode-ui .claude-workspace-body { overflow: hidden; }
+:root[data-rosecode-ui] .shell.rosecode-ui .claude-workspace-body { overflow: auto; scrollbar-width: thin; }
 :root[data-rosecode-ui] .claude-workspace-gateway[hidden] { display: none; }
 :root[data-rosecode-ui] .shell.rosecode-ui .claude-workspace .cm-shell { min-height: 0; border: 0; border-radius: 0; background: transparent; }
 :root[data-rosecode-ui] .cm-shell[data-embedded] .cm-main { gap: 12px; min-height: 0; overflow-y: auto; scrollbar-width: thin; }

@@ -517,16 +517,18 @@ it("供应商网格支持方向键，模型列表中的 Escape 返回供应商�
     "codexPlusModelPickerGroupsState", "codexPlusModelPickerNavigate", "getComputedStyle",
     `${functionSource(source, "codexPlusModelPickerNavigationKeydown")}\nreturn codexPlusModelPickerNavigationKeydown;`,
   )(state, (container: unknown, id: string) => navigated.push([container, id]), () => ({ gridTemplateColumns: "80px 80px 80px" }));
-  const press = (key: string, index: number) => {
+    const press = (key: string, index: number, providerChoice = false) => {
     let prevented = false;
     let stopped = false;
     keydown({
-      key, currentTarget: list, target: { closest: () => buttons[index] },
+        key, currentTarget: list, target: { closest: (selector: string) => selector === ".codex-plus-direct-provider-choices"
+          ? providerChoice : selector === ".codex-plus-model-group-header" ? buttons[index] : null },
       preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; },
     });
     return { prevented, stopped };
   };
-  assert.deepEqual(press("ArrowDown", 0), { prevented: true, stopped: true });
+    assert.deepEqual(press("ArrowDown", 0, true), { prevented: false, stopped: false }, "供应商额度区保留原生 details 和按钮键盘行为");
+    assert.deepEqual(press("ArrowDown", 0), { prevented: true, stopped: true });
   assert.equal(focused, 3);
   press("End", 0);
   assert.equal(focused, 4);

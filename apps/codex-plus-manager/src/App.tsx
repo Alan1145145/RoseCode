@@ -647,6 +647,7 @@ export type RelayProfile = {
   sessionProvider?: RelaySessionProvider;
   officialMixApiKey: boolean;
   officialAccountRef?: string;
+  officialChannelSourceId?: string;
   hideOfficialUsageAlert: boolean;
   testModel: string;
   configContents: string;
@@ -12945,6 +12946,7 @@ function RelayProfileEditor({
 }) {
   const [vlmTestOpen, setVlmTestOpen] = useState(false);
   const [relayProxyUrl, setRelayProxyUrl] = useState("");
+  const [relayProxyMode, setRelayProxyMode] = useState<"system" | "custom" | "direct">("system");
   const [relayProxyBusy, setRelayProxyBusy] = useState(false);
   const relayProxyProfileRef = useRef(profile);
   relayProxyProfileRef.current = profile;
@@ -12971,12 +12973,14 @@ function RelayProfileEditor({
     let cancelled = false;
     const revision = ++relayProxyRevisionRef.current;
     setRelayProxyUrl("");
+    setRelayProxyMode("system");
     setIndependentProxyConfigured(profile.id, false);
     void invoke<{ status: string; proxyUrl?: string; configured?: boolean }>("load_relay_proxy", { profileId: profile.id })
       .then((result) => {
         if (!cancelled && revision === relayProxyRevisionRef.current && result.status === "ok") {
           setIndependentProxyConfigured(profile.id, result.configured ?? Boolean(result.proxyUrl?.trim()));
           setRelayProxyUrl(result.proxyUrl || "");
+          setRelayProxyMode(result.proxyUrl?.trim().toLowerCase() === "direct" ? "direct" : result.proxyUrl?.trim() ? "custom" : "system");
         }
       })
       .catch(() => {});
@@ -12992,15 +12996,20 @@ function RelayProfileEditor({
   }, [profile.id]);
   const saveRelayProxy = async () => {
     const profileId = profile.id;
+    const proxyUrl = relayProxyMode === "direct" ? "direct" : relayProxyMode === "system" ? "" : relayProxyUrl.trim();
+    if (relayProxyMode === "custom" && !proxyUrl) {
+      await actions.showMessage(t("供应商独立代理"), t("请填写代理地址"), "failed");
+      return;
+    }
     ++relayProxyRevisionRef.current;
     setRelayProxyBusy(true);
     try {
       const result = await invoke<{ status: string; message: string; configured?: boolean }>("set_relay_proxy", {
         profileId,
-        proxyUrl: relayProxyUrl,
+        proxyUrl,
       });
       if (result.status === "ok") {
-        setIndependentProxyConfigured(profileId, result.configured ?? Boolean(relayProxyUrl.trim()));
+        setIndependentProxyConfigured(profileId, result.configured ?? Boolean(proxyUrl));
         const current = relayProxyProfileRef.current;
         if (current.id === profileId) {
           // 保存响应返回时从最新草稿重算，保留期间编辑的其它字段。
@@ -14444,17 +14453,35 @@ function RelayProfileEditor({
             ) : null}
             {showApiFields ? (
               <Field className="relay-field-proxy" label={t("供应商独立代理")}>
+                <AppSelect
+                  ariaLabel={t("代理模式")}
+                  value={relayProxyMode}
+                  options={[
+                    { value: "system", label: t("沿用系统代理") },
+                    { value: "custom", label: t("单独代理") },
+                    { value: "direct", label: t("不使用代理（直连）") },
+                  ]}
+                  onChange={(mode) => {
+                    ++relayProxyRevisionRef.current;
+                    setRelayProxyMode(mode);
+                    if (mode === "custom" && relayProxyUrl.trim().toLowerCase() === "direct") setRelayProxyUrl("");
+                  }}
+                  disabled={relayProxyBusy}
+                />
                 <div className="relay-inline-field">
-                  <Input
+                  {relayProxyMode === "custom" ? <Input
                     value={relayProxyUrl}
-                    onChange={(event) => setRelayProxyUrl(event.currentTarget.value)}
+                    onChange={(event) => {
+                      ++relayProxyRevisionRef.current;
+                      setRelayProxyUrl(event.currentTarget.value);
+                    }}
                     placeholder="http://127.0.0.1:7890"
-                  />
+                  /> : null}
                   <Button disabled={relayProxyBusy} onClick={() => void saveRelayProxy()} size="sm" type="button" variant="secondary">
                     {t("保存")}
                   </Button>
                 </div>
-                <span className="hint-line">{t("留空表示使用系统代理；仅影响当前供应商的模型拉取、测试和请求。")}</span>
+                <span className="hint-line">{t("选择模式后点击保存；仅影响当前供应商的模型拉取、测试和请求。")}</span>
               </Field>
             ) : null}
             {showApiFields ? (

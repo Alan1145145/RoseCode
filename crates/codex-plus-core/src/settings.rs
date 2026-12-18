@@ -173,6 +173,9 @@ pub struct RelayProfile {
     /// 供应商引用的网关/账号凭证；留空时沿用供应商自己的 auth 快照。
     #[serde(rename = "officialAccountRef", default, skip_serializing_if = "String::is_empty")]
     pub official_account_ref: String,
+    /// 混合供应商派生的官方额度通道；用于校验归属，避免覆盖同 ID 的用户供应商。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub official_channel_source_id: String,
     #[serde(rename = "noAuth", default)]
     pub no_auth: bool,
     #[serde(rename = "hideOfficialUsageAlert", default)]
@@ -485,6 +488,7 @@ impl Default for RelayProfile {
             relay_mode: RelayMode::Official,
             official_mix_api_key: false,
             official_account_ref: String::new(),
+            official_channel_source_id: String::new(),
             no_auth: false,
             hide_official_usage_alert: false,
             test_model: String::new(),
@@ -1787,6 +1791,7 @@ impl BackendSettings {
                 relay_mode: RelayMode::MixedApi,
                 official_mix_api_key: true,
                 official_account_ref: String::new(),
+                official_channel_source_id: String::new(),
                 no_auth: false,
                 hide_official_usage_alert: false,
                 test_model: String::new(),
@@ -1863,6 +1868,7 @@ impl BackendSettings {
             relay_mode: RelayMode::Official,
             official_mix_api_key: false,
             official_account_ref: String::new(),
+            official_channel_source_id: String::new(),
             no_auth: false,
             hide_official_usage_alert: false,
             test_model: String::new(),

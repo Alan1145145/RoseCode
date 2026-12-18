@@ -83,12 +83,12 @@
     {
       "name": "70-model-catalog.js",
       "description": "全局状态、模型目录、模型白名单与解锁",
-      "lines": 1585
+      "lines": 1631
     },
     {
       "name": "71-model-picker-groups.js",
       "description": "原生模型选择器供应商图标与折叠列表双视图、有效默认身份展示",
-      "lines": 2302
+      "lines": 2382
     },
     {
       "name": "80-session-share.js",
@@ -178,7 +178,7 @@
     {
       "name": "95-conversation-view.js",
       "description": "会话视图运行时、官方用量策略重写、扫描主循环",
-      "lines": 684
+      "lines": 685
     },
     {
       "name": "96-builtin-extensions.js",

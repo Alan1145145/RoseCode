@@ -99,7 +99,9 @@ pub fn set_proxy_for_profile(profile_id: &str, proxy: &str) -> anyhow::Result<()
     if proxy.is_empty() {
         items.remove(profile_id);
     } else {
-        reqwest::Proxy::all(proxy).context("供应商代理地址无效")?;
+        if !is_direct_proxy(proxy) {
+            reqwest::Proxy::all(proxy).context("供应商代理地址无效")?;
+        }
         items.insert(profile_id.to_string(), proxy.to_string());
     }
     let path = path();
@@ -116,4 +118,22 @@ pub fn set_proxy_for_profile(profile_id: &str, proxy: &str) -> anyhow::Result<()
         crate::settings::atomic_write(&path, serde_json::to_string_pretty(&items)?.as_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_custom_and_system_modes_are_persisted_independently() {
+        let temp = tempfile::tempdir().unwrap();
+        let _scope = ProxyPathTestScope::new(temp.path());
+        set_proxy_for_profile("a", "direct").unwrap();
+        set_proxy_for_profile("b", "http://127.0.0.1:7890").unwrap();
+        assert_eq!(proxy_for_profile("a").as_deref(), Some("direct"));
+        assert_eq!(proxy_for_profile("b").as_deref(), Some("http://127.0.0.1:7890"));
+        set_proxy_for_profile("a", "").unwrap();
+        assert!(proxy_for_profile("a").is_none());
+        assert!(proxy_for_profile("b").is_some());
+    }
 }

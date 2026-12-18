@@ -1000,11 +1000,16 @@
           ? providers.get(codexPlusModelPickerNormalizeStrict(split.name))
             || providers.get(codexPlusModelPickerNormalize(split.name))
           : null);
+      const active = typeof codexModelCatalogActiveProfile === "function" ? codexModelCatalogActiveProfile() : null;
+      const nativeOfficial = active?.relayMode === "official" && !active.officialMixApiKey
+        && codexModelCatalog?.model_provider === active.id;
       const groupId = known?.groupId
-        || (split.provider ? providerIds.get(split.provider) || "" : "");
+        || (split.provider ? providerIds.get(split.provider) || "" : "")
+        || (nativeOfficial ? active.id : "");
       // 显示名：整行精确命中目录时用目录里的分组名（网关写的是打过码的完整账号名，后缀可能只是
       // 供应商 id）；否则有后缀就是那一家；裸名（默认成员的模型）用默认供应商的名字。
-      const provider = exactKnown?.provider || split.provider || known?.provider || "";
+      const provider = exactKnown?.provider || split.provider || known?.provider
+        || (nativeOfficial ? codexModelCatalog.provider_name || active.name : "");
       const authoritativeGroupId = !!groupId;
       const price = exactKnown?.price
         || prices.get(`raw\u0000${identity.text}`)
@@ -1061,7 +1066,7 @@
       }
     });
     if (best) codexPlusModelPickerGroupsState.defaultProviderName = best;
-    return best || codexPlusModelPickerGroupsState.defaultProviderName || "";
+    return best || codexPlusModelPickerGroupsState.defaultProviderName || codexModelCatalog?.provider_name || "";
   }
 
   /** 按权威 ID 合组；归属不明的行集中展示，保留原始标签。 */
@@ -1677,6 +1682,7 @@
   function codexPlusModelPickerNavigationKeydown(event) {
     const list = event.currentTarget;
     if (event.isComposing) return;
+    if (event.target.closest?.(".codex-plus-direct-provider-choices")) return;
     if (codexPlusModelPickerGroupsState.viewMode === "list") {
       const header = event.target.closest?.(".codex-plus-model-group-header");
       if (header && (event.key === "Enter" || event.key === " ")) {
@@ -1888,6 +1894,72 @@
   /**
    * 打补丁主流程。返回是否改动了原生列表。
    */
+  // 直连保持单一传输：先明确切换供应商/额度通道，再由原生菜单选择该家的模型。
+  function codexPlusModelPickerProviderChoices(list) {
+    const choices = codexModelCatalog?.providerChoices;
+    const previous = list.querySelector(".codex-plus-direct-provider-choices");
+    const signature = JSON.stringify(choices || []);
+    if (previous?.dataset.busy || previous?.dataset.signature === signature) return;
+    previous?.remove();
+    if (!Array.isArray(choices) || !choices.length) return;
+    const zh = codexPlusModelPickerText().providers === "供应商";
+    const section = codexPlusModelPickerElement("div", "codex-plus-direct-provider-choices");
+    section.dataset.signature = signature;
+    const title = codexPlusModelPickerElement("div", "codex-plus-direct-provider-title");
+    title.textContent = zh ? "供应商与额度通道" : "Providers and billing channels";
+    section.appendChild(title);
+    const status = codexPlusModelPickerElement("div", "codex-plus-direct-provider-status");
+    status.setAttribute("role", "status");
+    status.textContent = zh ? "切换供应商后，在下方选择模型" : "Switch provider, then select a model below";
+    for (const choice of choices) {
+      const details = codexPlusModelPickerElement("details", "codex-plus-direct-provider");
+      details.open = choice.active === true;
+      const summary = codexPlusModelPickerElement("summary", "");
+      const models = Array.isArray(choice.models) ? choice.models : [];
+      summary.textContent = `${choice.name}${choice.active ? (zh ? " · 当前" : " · Current") : ""} · ${models.length || (choice.channel === "official" ? (zh ? "原生" : "Native") : 0)}`;
+      details.appendChild(summary);
+      const preview = codexPlusModelPickerElement("div", "codex-plus-direct-provider-models");
+      preview.textContent = models.length ? models.join(" · ") : choice.channel === "official"
+        ? (zh ? "官方模型按登录账号加载，切换后查看" : "Official models load for the signed-in account")
+        : (zh ? "请在供应商设置中拉取或填写模型" : "Configure models in provider settings");
+      details.appendChild(preview);
+      if (!choice.active) {
+        const select = codexPlusModelPickerElement("button", "codex-plus-model-group-toolbar-button");
+        select.type = "button";
+        select.textContent = zh ? "使用此供应商" : "Use this provider";
+        select.addEventListener("click", async (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (section.dataset.busy) return;
+          section.dataset.busy = "true";
+          section.querySelectorAll("button").forEach((button) => { button.disabled = true; });
+          status.textContent = zh ? "正在切换供应商…" : "Switching provider…";
+          try {
+            const result = await postJson("/relay-profile/select", { profileId: choice.profileId, channel: choice.channel });
+            if (result?.status !== "ok") throw new Error(result?.message || "Provider switch failed");
+            await loadBackendSettings();
+            await loadCodexModelCatalog(true);
+            codexPlusModelPickerGroupsState.signature = "";
+            codexPlusModelPickerSchedule(0);
+            status.textContent = zh ? "已切换，请选择此供应商的模型" : "Provider switched; select a model";
+          } catch (error) {
+            status.textContent = String(error?.message || error);
+          } finally {
+            delete section.dataset.busy;
+            section.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+          }
+        });
+        details.appendChild(select);
+      }
+      section.appendChild(details);
+    }
+    section.appendChild(status);
+    for (const type of ["click", "pointerdown", "keydown"]) {
+      section.addEventListener(type, (event) => event.stopPropagation());
+    }
+    list.insertBefore(section, list.firstChild);
+  }
+
   function codexPlusModelPickerPatch(list) {
     if (codexPlusModelPickerGroupsState.disposed) return false;
     codexPlusModelPickerStore();
@@ -1898,12 +1970,12 @@
     );
     if (!groups.length) {
       if (codexPlusModelPickerGroupsState.patchedLists.has(list) || list.hasAttribute("data-codex-plus-model-groups")) codexPlusModelPickerClear(list);
-      else codexPlusModelPickerRemoveOwnNodes(list);
+      codexPlusModelPickerProviderChoices(list);
       return false;
     }
     const mode = codexPlusModelPickerGroupsState.viewMode;
     const grouped = mode === "list" || groups.length >= 2;
-    const signature = `${mode}:${codexPlusModelPickerFingerprint(groups)}`;
+    const signature = `${mode}:${codexPlusModelPickerFingerprint(groups)}:${JSON.stringify(codexModelCatalog?.providerChoices || [])}`;
     const patched = codexPlusModelPickerGroupsState.patchedLists.has(list);
     if (
       patched
@@ -1917,6 +1989,7 @@
       if (mode === "list") codexPlusModelPickerSyncList(list, groups);
       else if (grouped) codexPlusModelPickerSyncNavigation(list, groups);
       codexPlusModelPickerSyncRecents(list, rows, groups);
+      codexPlusModelPickerProviderChoices(list);
       return false;
     }
     codexPlusModelPickerGroupsState.patchedLists.add(list);
@@ -1959,6 +2032,7 @@
       list.insertBefore(codexPlusModelPickerToolbar(), list.firstChild);
       codexPlusModelPickerSyncNavigation(list, groups);
     }
+    codexPlusModelPickerProviderChoices(list);
     list.addEventListener("keydown", codexPlusModelPickerNavigationKeydown, true);
     window.addEventListener("keydown", codexPlusModelPickerEscapeKeydown, true);
     if (!list.hasAttribute(codexPlusModelPickerRecentsHookAttr)) {
@@ -1987,6 +2061,12 @@
     style.id = codexPlusModelPickerGroupsStyleId;
     style.setAttribute("data-codex-plus-ext", codexPlusModelPickerGroupsExtMark);
     style.textContent = `
+      .codex-plus-direct-provider-choices{padding:8px;max-height:260px;overflow:auto;border-bottom:1px solid var(--color-token-border-default,rgba(128,128,128,.25));font-size:12px}
+      .codex-plus-direct-provider-title{font-weight:600;margin-bottom:6px}
+      .codex-plus-direct-provider{padding:6px 0}
+      .codex-plus-direct-provider summary{cursor:pointer;overflow-wrap:anywhere}
+      .codex-plus-direct-provider-models{padding:7px 0;color:var(--color-token-text-secondary,#999);line-height:1.7;overflow-wrap:anywhere;white-space:normal}
+      .codex-plus-direct-provider-status{padding-top:6px;font-size:11px;color:var(--color-token-text-secondary,#999)}
       .codex-plus-model-provider-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px 4px;min-width:0}
       .codex-plus-model-group-header{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;min-width:0;width:100%;box-sizing:border-box;margin:0;padding:10px 4px 8px;border:1px solid transparent;border-radius:8px;background:none;color:var(--color-token-text-primary,#dfdfdf);font:inherit;font-size:11px;line-height:16px;font-weight:500;letter-spacing:0;text-align:center;cursor:pointer;user-select:none;appearance:none}
       .codex-plus-model-group-header:hover{background:var(--color-token-bg-secondary,rgba(255,255,255,.04));color:var(--color-token-text-primary,#dfdfdf)}
