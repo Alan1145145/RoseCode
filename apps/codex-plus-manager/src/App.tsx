@@ -1479,7 +1479,7 @@ const routes: Array<{ id: Route; label: string; icon: LucideIcon; badge?: string
   { id: "agentCache", get label() { return t("AI Agent 缓存清理"); }, icon: Trash2 },
   // 跨客户端协作属于应用级能力，各工具下共用同一组任务。
   { id: "agentCollaboration", get label() { return t("Agent 协作"); }, icon: GitBranch, badge: "实验" },
-  { id: "computerUse", get label() { return t("Computer Use"); }, icon: MousePointerClick, badge: "实验" },
+  { id: "computerUse", get label() { return isWindowsPlatform ? "Skydive" : t("Computer Use"); }, icon: MousePointerClick, badge: "实验" },
   // 网关：任意 Agent 经 RoseCode 接入任意供应商，与具体 Agent 无关，是应用级页面。
   { id: "hub", get label() { return t("总览"); }, icon: Waypoints },
   // 先有供应商，再接 Agent；路由是进阶设置，放在 Agent 接入之后。
@@ -1538,7 +1538,7 @@ const navAliasRoute: Partial<Record<Route, Route>> = { requestLog: "gatewayUsage
 const toolNavigationRoutes: Route[] = ["computerUse", "agentCollaboration", "agentCache"];
 /**
  * 只在管理其他 Agent 时才有用的页面：只管理 Codex 时不进侧栏和命令面板。
- * Agent 协作要多个 Agent；Computer Use 接入的是 Claude Code、Claude Desktop 等，Codex 自带 Computer Use。
+ * Windows 的 Computer Use 页面只打开 Codex 自带的 Skydive，单 Agent 模式也可用。
  */
 const multiAgentRoutes = new Set<Route>(["agentCollaboration", "computerUse", "gateway", "gatewayProviders", "claudePool", "claudeAccess"]);
 /**
@@ -1548,6 +1548,7 @@ const multiAgentRoutes = new Set<Route>(["agentCollaboration", "computerUse", "g
 const providerRoutes = new Set<Route>(["codexPool", "codexAccess", "claudePool", "claudeAccess", "hub", "gatewayProviders", "gateway", "gatewayRouting", "gatewaySettings", "gatewayUsage", "requestLog", "relay", "relayEnvironment", "multiLaunch"]);
 /** 当前使用模式下这一页是否显示：侧栏、页签、命令面板都按它过滤，停在隐藏页面上时自动离开。 */
 const routeVisible = (focus: AgentFocus, routeId: Route) =>
+  (isWindowsPlatform && routeId === "computerUse") ||
   !(singleAgent(focus) && multiAgentRoutes.has(routeId)) && !(providersHidden(focus) && providerRoutes.has(routeId));
 const visibleRoutes = (focus: AgentFocus, list: Route[]) => list.filter((routeId) => routeVisible(focus, routeId));
 /** 设置页里「使用模式」一行的说明。 */
@@ -5533,7 +5534,7 @@ export function App() {
           ) : null}
           {route === "agentCache" ? <AgentCachePanel /> : null}
           {route === "agentCollaboration" ? <AgentCollaborationPage /> : null}
-          {route === "computerUse" ? <ComputerUsePage /> : null}
+          {route === "computerUse" ? <ComputerUsePage codexLaunch={codexLaunch} /> : null}
           {route === "hub" ? (
             <HubOverview
               codex={{ running: codexAppRunning, providerName: toolEntries.find((entry) => entry.id === "codex")?.activeRelayName ?? null }}
@@ -8874,6 +8875,8 @@ function hotkeyStateFrom(result: Partial<GlobalDictationHotkeyState> | null | un
   return { enabled: result.enabled === true, hotkey: result.hotkey };
 }
 
+const defaultDictationHotkey = isWindowsPlatform ? "Ctrl+Alt+Shift+Space" : "Ctrl+Shift+Space";
+
 function DictationSettingsPanel({ form, onFormChange }: {
   form: BackendSettings;
   onFormChange: (value: BackendSettings) => void;
@@ -8883,7 +8886,7 @@ function DictationSettingsPanel({ form, onFormChange }: {
   const [localModelState, setLocalModelState] = useState<DictationLocalModelState | null>(null);
   const [localModelDownloading, setLocalModelDownloading] = useState(false);
   const [localModelError, setLocalModelError] = useState("");
-  const [globalHotkey, setGlobalHotkey] = useState<GlobalDictationHotkeyState>({ enabled: false, hotkey: "Ctrl+Shift+Space" });
+  const [globalHotkey, setGlobalHotkey] = useState<GlobalDictationHotkeyState>({ enabled: false, hotkey: defaultDictationHotkey });
   const [globalHotkeyBusy, setGlobalHotkeyBusy] = useState(false);
   useEffect(() => {
     void invoke<CommandResult<GlobalDictationHotkeyState>>("load_global_dictation_hotkey")
@@ -8957,7 +8960,7 @@ function DictationSettingsPanel({ form, onFormChange }: {
           </label>
           <div className="form-row">
             <Field label={t("全局热键") }>
-              <Input value={globalHotkey.hotkey} onChange={(event) => { const hotkey = event.currentTarget.value; setGlobalHotkey((current) => ({ ...current, hotkey })); }} placeholder="Ctrl+Shift+Space" />
+              <Input value={globalHotkey.hotkey} onChange={(event) => { const hotkey = event.currentTarget.value; setGlobalHotkey((current) => ({ ...current, hotkey })); }} placeholder={defaultDictationHotkey} />
             </Field>
             <Button disabled={globalHotkeyBusy} onClick={() => void saveGlobalHotkey()} type="button" variant="secondary">{t("保存全局热键")}</Button>
           </div>
@@ -17502,7 +17505,7 @@ function settingsNavEntries(focus: AgentFocus, codexAvailable: boolean): Setting
     { key: "codex", label: "Codex", icon: AppWindow, route: "agentSettings", group: "agent", keywords: "codex launch args takeover 启动参数 接管 维护 修复" },
     { key: "gateway", label: t("网关"), icon: SlidersHorizontal, route: "gatewaySettings", group: "agent", keywords: "gateway port key 网关 端口 监听" },
     { key: "cache", label: t("缓存清理"), icon: Trash2, route: "agentCache", group: "tools", keywords: "cache clean 缓存 清理" },
-    { key: "computerUse", label: "Computer Use", icon: MousePointerClick, route: "computerUse", group: "beta", keywords: "computer use mcp" },
+    { key: "computerUse", label: isWindowsPlatform ? "Skydive" : "Computer Use", icon: MousePointerClick, route: "computerUse", group: "beta", keywords: isWindowsPlatform ? "skydive control computer 电脑控制 语音控制" : "computer use mcp" },
     { key: "agentCollaboration", label: t("Agent 协作"), icon: GitBranch, route: "agentCollaboration", group: "beta", keywords: "collaboration 协作" },
   ];
   return entries.filter((entry) => routeVisible(focus, entry.route) && (entry.key !== "codex" || codexAvailable));
@@ -18411,7 +18414,7 @@ function routeSubtitle(route: Route, soloAgent: string | null = null) {
     recommendations: t("来自 RoseCode 广告源的推荐，点卡片在浏览器里打开"),
     agentCache: t("扫描 Codex、Claude 与 RoseCode 的已知缓存目录，由你选择清理项目。"),
     agentCollaboration: t("连接 Codex、DeepSeek Harness 与 Claude Code，派发任务并查看结果。"),
-    computerUse: t("复用 Codex 的 Computer Use，通过 MCP 接给 Claude Code、Claude Desktop 与 Codex。"),
+    computerUse: isWindowsPlatform ? t("Windows 原生电脑控制 · 使用 ChatGPT 账号额度") : t("复用 Codex 的 Computer Use，通过 MCP 接给 Claude Code、Claude Desktop 与 Codex。"),
     hub: t("任意 Agent 经 RoseCode 接入任意供应商：谁在用、走哪家、是否健康，一屏看全"),
     gateway: t("选择哪些 Agent 经 RoseCode 网关接入，以及它们默认用哪个模型"),
     gatewayProviders: t("管理其他 Agent 的供应商和密钥"),

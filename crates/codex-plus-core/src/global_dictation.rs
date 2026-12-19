@@ -17,7 +17,9 @@ pub struct GlobalDictationConfig {
 
 impl Default for GlobalDictationConfig {
     fn default() -> Self {
-        Self { enabled: false, hotkey: "Ctrl+Shift+Space".to_string() }
+        // 给 Windows 版 ChatGPT 的 Skydive 留出默认热键；已保存的组合不自动改写。
+        let hotkey = if cfg!(windows) { "Ctrl+Alt+Shift+Space" } else { "Ctrl+Shift+Space" };
+        Self { enabled: false, hotkey: hotkey.to_string() }
     }
 }
 
@@ -270,6 +272,23 @@ pub fn hotkeys_match(left: &str, right: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dictation_default_keeps_windows_skydive_shortcut_free() {
+        let config = GlobalDictationConfig::default();
+        assert!(!config.enabled);
+        if cfg!(windows) {
+            assert!(!hotkeys_match(&config.hotkey, "Shift+Control+Space"));
+            assert!(windows_registration_hotkey(&config.hotkey).is_ok());
+        } else {
+            assert_eq!(config.hotkey, "Ctrl+Shift+Space");
+        }
+        let saved: GlobalDictationConfig = serde_json::from_str(
+            r#"{"enabled":true,"hotkey":"Ctrl+Shift+Space"}"#,
+        ).unwrap();
+        assert!(saved.enabled);
+        assert_eq!(saved.hotkey, "Ctrl+Shift+Space");
+    }
 
     #[test]
     fn windows_hotkey_registration_disables_key_repeat_and_keeps_key_combination() {

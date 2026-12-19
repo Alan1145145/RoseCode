@@ -15,6 +15,7 @@ mod claude_mom_commands;
 pub mod flavor;
 mod gateway_commands;
 mod global_dictation;
+mod windows_skydive;
 pub mod install;
 mod lightweight;
 mod provider_lookup_commands;
@@ -396,6 +397,8 @@ pub fn run() {
             commands::download_dictation_local_model,
             commands::load_global_dictation_hotkey,
             commands::set_global_dictation_hotkey,
+            windows_skydive::windows_skydive,
+            windows_skydive::move_skydive_dictation_hotkey,
             commands::claude_local_status,
             claude_mom_commands::claude_mom_load,
             claude_mom_pool::claude_mom_pool_profiles,

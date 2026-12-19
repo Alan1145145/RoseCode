@@ -60,9 +60,10 @@ test("Computer Use 放在设置模式的 Beta 分组，不再出现在每个 Age
   assert.match(globalNavigation, /const toolNavigationRoutes: Route\[\] = \["computerUse", "agentCollaboration",/);
   assert.match(globalNavigation, /const gatewayNavigationRoutes: Route\[\] = \["hub", "gatewayProviders", "gateway", "gatewayRouting",/);
   const entries = text.slice(text.indexOf("function settingsNavEntries"), text.indexOf("const settingsModeRoutes"));
-  assert.match(entries, /\{ key: "computerUse", label: "Computer Use", icon: MousePointerClick, route: "computerUse", group: "beta"/);
+  assert.match(entries, /\{ key: "computerUse", label: isWindowsPlatform \? "Skydive" : "Computer Use", icon: MousePointerClick, route: "computerUse", group: "beta"/);
   assert.match(entries, /entries\.filter\(\(entry\) => routeVisible\(focus, entry\.route\)/);
-  // 只管理 Codex 时不显示：Codex 自带 Computer Use，这一页接入的是其他客户端。
+  // Windows 的 Skydive 是单客户端功能，其它系统保留原来的多 Agent 限制。
+  assert.match(globalNavigation, /isWindowsPlatform && routeId === "computerUse"\) \|\|/);
   assert.match(globalNavigation, /const multiAgentRoutes = new Set<Route>\(\["agentCollaboration", "computerUse", "gateway", "gatewayProviders", "claudePool", "claudeAccess"\]\);/);
 });
 

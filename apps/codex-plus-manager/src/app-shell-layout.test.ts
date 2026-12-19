@@ -134,7 +134,9 @@ test("启动 Codex 一眼可见：Codex 页面顶栏最右侧一个主按钮，�
   }
   // 网关总览面向所有 Agent，不放专门的「启动 Codex」按钮。
   assert.doesNotMatch(hub, /CodexLaunchButton|codexLaunch/);
-  assert.doesNotMatch(entry, /codexLaunch=\{codexLaunch\}/);
+  // 只有 Skydive 页在桌面客户端未连接时复用启动按钮。
+  assert.match(entry, /<ComputerUsePage codexLaunch=\{codexLaunch\} \/>/);
+  assert.equal(entry.match(/codexLaunch=\{codexLaunch\}/g)?.length, 1);
   // 侧栏播放键：常显、点击区放大、不依赖悬停；没找到 Codex 时置灰。
   const sidebar = functionSource("AppSidebar");
   assert.match(sidebar, /tool\.id === "codex" && tool\.switchable \? "has-run" : ""/);

@@ -63,7 +63,7 @@ function elementText(node: any): string {
   return node && typeof node === "object" ? elementText(node.props?.children) : "";
 }
 
-function harness() {
+function harness(isWindowsPlatform = false) {
   const navigations: string[] = [];
   const context = vm.createContext({
     ...Object.fromEntries([...icons, "ChevronDown", "Search", "Plus", "AgentGlyph", "Loader2", "Square", "Play", "Sun", "Moon", "Languages", "ArrowUp", "ArrowLeft", "PanelLeftOpen", "PanelLeftClose"].map((name) => [name, name])),
@@ -71,7 +71,7 @@ function harness() {
     t: (value: string) => value,
     tf: (value: string, args: unknown[]) => value.replace(/\{(\d+)\}/g, (_, index) => String(args[Number(index)])),
     agentName: (value: string) => value,
-    singleAgent, providersHidden, pageVisibleForTool,
+    isWindowsPlatform, singleAgent, providersHidden, pageVisibleForTool,
     useGatewayPayload: () => null,
     useState: () => [[], () => {}],
     useLayoutEffect: () => {},
@@ -85,6 +85,7 @@ function harness() {
   vm.runInContext(transpile(`const Fragment = "Fragment";\nconst navigationSections = [];\nconst agentTabGroups = () => [];\n${navigationSource}\n${functionSource("AppSidebar")}
     globalThis.sidebar = AppSidebar;
     globalThis.routes = routes;
+    globalThis.routeVisible = routeVisible;
     globalThis.codexLaunchVisible = (route, activeTool, extensionHost = "codex") => ${declaration("onCodexPage").initializer!.getText(app)};`), context);
   return {
     context,
@@ -99,6 +100,16 @@ function harness() {
     }) as Element,
   };
 }
+
+test("Windows 单 Agent 模式保留 Skydive，其他多 Agent 工具仍隐藏", () => {
+  for (const windows of [true, false]) {
+    const { context } = harness(windows);
+    assert.equal(context.routeVisible("codex", "computerUse"), windows);
+    assert.equal(context.routeVisible("codex", "agentCollaboration"), false);
+    assert.equal(context.routeVisible("all", "computerUse"), true);
+    assert.equal(context.routes.find((route: { id: string }) => route.id === "computerUse").label, windows ? "Skydive" : "Computer Use");
+  }
+});
 
 test("拓展管理只向 Codex 和 Claude 开放，保留原本 Codex 主归属", () => {
   const h = harness();

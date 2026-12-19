@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { appConfirm } from "./app-dialog";
 import { AlertTriangle, AppWindow, Check, CheckCircle2, FolderOpen, Globe, Loader2, MonitorSmartphone, MousePointerClick, Play, Plug, Plus, RefreshCw, ShieldCheck, Unplug, X } from "lucide-react";
 import { ComputerUsePreview } from "./ComputerUsePreview";
+import { CodexLaunchButton, type CodexLaunchState } from "./CodexLaunchButton";
 import { AppSelect } from "./AppSelect";
 import { Menu, MenuItem, PageHeader } from "./ManagementPages";
 import { HubTopology } from "./HubOverview";
@@ -140,14 +141,94 @@ function failureText(check: CuCheck): string {
   }
 }
 
-/** Computer Use 依赖 macOS 版 ChatGPT.app 自带的运行时，其它平台暂无可接入的运行时（#2718）。 */
-const computerUseSupported = enhancementPlatformFromUserAgent(navigator.userAgent) === "macos";
+const computerUsePlatform = enhancementPlatformFromUserAgent(navigator.userAgent);
 
-export function ComputerUsePage() {
-  return computerUseSupported ? <ComputerUseMacPage /> : <ComputerUseUnsupported />;
+export function ComputerUsePage({ codexLaunch }: { codexLaunch: CodexLaunchState }) {
+  if (computerUsePlatform === "windows") return <WindowsSkydive codexLaunch={codexLaunch} />;
+  return computerUsePlatform === "macos" ? <ComputerUseMacPage /> : <ComputerUseUnsupported />;
 }
 
-/** 非 macOS 平台只给出明确的「暂不支持」说明，不去探测运行时，避免误报「找不到 ChatGPT」。 */
+type SkydiveStatus = {
+  state: "disconnected" | "missing" | "disabled" | "ambiguous" | "ready" | "active" | "requested" | "unconfirmed" | "unsupported";
+  dictationConflict: boolean;
+};
+
+function skydiveLabel(state?: SkydiveStatus["state"]) {
+  switch (state) {
+    case "ready": return t("已检测到 Skydive 按钮");
+    case "active": return t("Skydive 已打开");
+    case "requested": return t("已请求打开，请在 ChatGPT 中确认");
+    case "disconnected": return t("未连接到 RoseCode 启动的桌面客户端");
+    case "ambiguous": return t("检测到多个候选窗口或按钮，请从目标窗口打开 Skydive");
+    case "disabled": return t("当前客户端的 Skydive 按钮不可用");
+    case "missing": return t("未识别到入口，请检查客户端版本、账号权限和侧栏");
+    case "unconfirmed": return t("无法确认状态，请先检查 ChatGPT 窗口");
+    case "unsupported": return t("当前平台暂不支持此功能");
+    default: return t("检测中…");
+  }
+}
+
+function WindowsSkydive({ codexLaunch }: { codexLaunch: CodexLaunchState }) {
+  const [status, setStatus] = useState<SkydiveStatus | null>(null);
+  const [busy, setBusy] = useState<"check" | "open" | "move" | null>(null);
+  const [notice, setNotice] = useState<"moved" | "failed" | null>(null);
+  const lock = useRef(false);
+  const run = useCallback(async (action: "check" | "open" | "move") => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(action);
+    setNotice(null);
+    try {
+      if (action === "move") {
+        try {
+          await invoke("move_skydive_dictation_hotkey");
+          setNotice("moved");
+        } catch {
+          setNotice("failed");
+        }
+      }
+      setStatus(await invoke<SkydiveStatus>("windows_skydive", { open: action === "open" }));
+    } catch {
+      setStatus({ state: "unconfirmed", dictationConflict: false });
+    } finally {
+      lock.current = false;
+      setBusy(null);
+    }
+  }, []);
+  useEffect(() => {
+    if (!codexLaunch.busy) void run("check");
+  }, [codexLaunch.running, codexLaunch.busy, run]);
+
+  return <div className="mg-page cu-page">
+    <PageHeader icon={<MousePointerClick size={20} />} title="Skydive" actions={
+      <button className="cx-secondary" type="button" onClick={() => void run("check")} disabled={!!busy || codexLaunch.busy}>
+        <RefreshCw size={14} className={busy === "check" ? "cu-spin" : ""} />{t("重新检测")}
+      </button>
+    } />
+    <div className="cu-content" aria-busy={!!busy}>
+      <CxSection title={t("桌面客户端")}>
+        <CxRow icon={<AppWindow />} title="ChatGPT" detail={<span role="status">{skydiveLabel(status?.state)}</span>}>
+          {status?.state === "disconnected" && !codexLaunch.running
+            ? <CodexLaunchButton state={codexLaunch} size="sm" />
+            : <button className="cx-primary" type="button" disabled={!!busy || codexLaunch.busy || status?.state !== "ready"} onClick={() => void run("open")}>
+                {busy === "open" ? <Loader2 className="cu-spin" /> : <MousePointerClick />}{t("打开 Skydive")}
+              </button>}
+        </CxRow>
+        <CxRow icon={<ShieldCheck />} title={t("屏幕与麦克风")} detail={t("由 ChatGPT 和 Windows 管理授权。文字输入不需要麦克风。")} />
+      </CxSection>
+      {status?.dictationConflict ? <CxBanner tone="warn" icon={<AlertTriangle />}
+        title={t("全局听写与 Skydive 默认快捷键冲突")}
+        detail={t("将 RoseCode 听写改为 Ctrl+Alt+Shift+Space，保留 Ctrl+Shift+Space 给 Skydive。")}>
+        <button className="cx-secondary" type="button" disabled={!!busy} onClick={() => void run("move")}>
+          {busy === "move" ? <Loader2 className="cu-spin" /> : <Check />}{t("更改听写热键")}
+        </button>
+      </CxBanner> : null}
+      {notice === "moved" ? <p role="status" className="cx-set-notice">{t("听写热键已更改，Skydive 快捷键由 ChatGPT 管理。")}</p> : null}
+      {notice === "failed" ? <p role="alert" className="cu-note-warn">{t("未能更改听写热键，原设置已保留。")}</p> : null}
+    </div>
+  </div>;
+}
+
 function ComputerUseUnsupported() {
   return <div className="mg-page cu-page">
     <PageHeader icon={<MonitorSmartphone size={20} strokeWidth={1.5} />} title="Computer Use" />
@@ -155,7 +236,7 @@ function ComputerUseUnsupported() {
       <div className="cu-runtime-missing" role="status" data-reason="unsupported-platform">
         <AlertTriangle size={16} />
         <div>
-          <strong>{t("Computer Use 暂不支持 Windows")}</strong>
+          <strong>{t("当前平台暂不支持此功能")}</strong>
           <p>{t("Computer Use 接入目前只支持 macOS：它依赖 macOS 版 ChatGPT.app 自带的 Computer Use 服务，当前平台还没有可接入的运行时。")}</p>
         </div>
       </div>
