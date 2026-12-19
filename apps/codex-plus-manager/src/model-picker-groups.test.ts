@@ -521,7 +521,7 @@ it("供应商网格支持方向键，模型列表中的 Escape 返回供应商�
     let prevented = false;
     let stopped = false;
     keydown({
-        key, currentTarget: list, target: { closest: (selector: string) => selector === ".codex-plus-direct-provider-choices"
+        key, currentTarget: list, target: { closest: (selector: string) => selector.includes(".codex-plus-direct-provider-choices")
           ? providerChoice : selector === ".codex-plus-model-group-header" ? buttons[index] : null },
       preventDefault: () => { prevented = true; }, stopPropagation: () => { stopped = true; },
     });

@@ -109,4 +109,34 @@ describe("供应商额度菜单真实 DOM 回归", { skip: process.env.CODEX_PLU
       assert.deepEqual(f.errors, []);
     } finally { await f.close(); }
   });
+
+  it("选择模型下显示官方通道，点击模型同时切换额度并调用当前原生选择器", async () => {
+    for (const mode of ["list", "icons"]) {
+      const f = await fixture(340, 600);
+      try {
+        if (mode === "list") await f.page.getByRole("button", { name: "切换为列表视图", exact: true }).click();
+        const section = f.page.getByRole("group", { name: "官方通道模型", exact: true });
+        assert.equal(await section.locator("button").count(), 2);
+        assert.equal(await section.locator("button").first().textContent(), "shared-model");
+        const ordering = await f.page.evaluate(() => {
+          const heading = document.querySelector("#native-model-title")!.getBoundingClientRect();
+          const models = document.querySelector(".codex-plus-official-model-choices")!.getBoundingClientRect();
+          return { heading: heading.bottom, models: models.top };
+        });
+        assert.ok(ordering.models >= ordering.heading, JSON.stringify(ordering));
+        const model = section.locator('button[data-model="channel-1-model"]');
+        await model.scrollIntoViewIfNeeded();
+        await model.focus();
+        await f.page.keyboard.press("Enter");
+        await f.page.locator('.codex-plus-direct-provider-select[data-provider-id="channel-1"][aria-pressed="true"]').waitFor();
+        assert.equal(await f.page.evaluate(() => (window as any).fixtureState.model), "channel-1-model");
+        assert.deepEqual(await f.page.evaluate(() => (window as any).fixtureSwitches.at(-1)), {
+          path: "/relay-profile/select", payload: { profileId: "profile-1", channel: "official", model: "channel-1-model" },
+        });
+        await assertNativeRowsUntouched(f.page);
+        assert.deepEqual(f.errors, []);
+        if (mode === "list") await f.page.screenshot({ path: "../../target/provider-menu/official-models.png" });
+      } finally { await f.close(); }
+    }
+  });
 });

@@ -77,6 +77,10 @@ pub trait BridgeSettingsService: Send + Sync {
         anyhow::bail!("此连接不支持供应商切换")
     }
 
+    async fn relay_profile_connection(&self, _profile_id: String) -> anyhow::Result<Value> {
+        anyhow::bail!("此连接不支持读取供应商运行时配置")
+    }
+
     async fn codex_app_version(&self) -> anyhow::Result<String> {
         Ok(String::new())
     }
@@ -398,6 +402,11 @@ pub async fn handle_bridge_request(
                 "status": "ok",
                 "activeRelayId": settings.active_relay_id,
             }))
+        }
+        "/relay-profile/connection" => {
+            ctx.settings.relay_profile_connection(
+                payload.get("profileId").and_then(Value::as_str).unwrap_or_default().to_string()
+            ).await
         }
         "/settings/set" => {
             let result = ctx.settings.set_settings(payload.clone()).await;
@@ -836,6 +845,17 @@ impl BridgeSettingsService for CoreSettingsService {
                 payload.get("profileId").and_then(Value::as_str).unwrap_or_default(),
                 payload.get("channel").and_then(Value::as_str).unwrap_or_default(),
                 payload.get("model").and_then(Value::as_str).unwrap_or_default(),
+            )
+        }).await?
+    }
+
+    async fn relay_profile_connection(&self, profile_id: String) -> anyhow::Result<Value> {
+        let store = self.store.clone();
+        tokio::task::spawn_blocking(move || {
+            let _guard = crate::provider_selection::switch_mutex().lock()
+                .map_err(|_| anyhow::anyhow!("供应商切换锁不可用"))?;
+            crate::provider_selection::connection_in_home(
+                &store.load()?, &crate::codex_home::default_codex_home_dir(), &profile_id,
             )
         }).await?
     }

@@ -168,6 +168,13 @@
     }
     // 同一来源的短暂错误保留成功快照；换供应商时绝不沿用另一家的目录。
     if (sourceChanged) {
+      // 已经从菜单切换过的运行窗口，也要跟随管理器后来选择的供应商。
+      if (window.__codexPlusDirectProviderSwitch
+          && (window.__codexPlusDirectProviderSwitch.profileId !== next?.activeRelayId
+            || (previous?.modelCatalogSourceIdentity && previous.modelCatalogSourceIdentity !== next?.modelCatalogSourceIdentity))
+          && typeof markCodexDirectProviderSwitch === "function") {
+        markCodexDirectProviderSwitch(next?.activeRelayId);
+      }
       codexModelCatalog = { status: "loading", model: "", default_model: "", models: [], sources: [] };
       codexModelCatalogRuntime.catalog = codexModelCatalog;
       window.__codexPlusModelPickerGroupsRuntime?.catalogChanged?.({ sourceChanged: true });
@@ -1141,7 +1148,9 @@
       const resumeParams = await prepareCodexPureApiResume(String(method || ""), providerParams, client.hostId, providerRefreshFailed, originalSendRequest);
       const connectionParams = await prepareCodexManagedSessionConnection(String(method || ""),
         resumeParams, client.hostId, originalSendRequest);
-      const nextParams = await prepareCodexThreadContextStart(String(method || ""), connectionParams, client.hostId);
+      const directParams = typeof prepareCodexDirectProviderStart === "function"
+        ? await prepareCodexDirectProviderStart(String(method || ""), connectionParams, client.hostId) : connectionParams;
+      const nextParams = await prepareCodexThreadContextStart(String(method || ""), directParams, client.hostId);
       const directTurn = typeof prepareCodexDirectProviderTurn === "function"
         ? await prepareCodexDirectProviderTurn(client, originalSendRequest, String(method || ""), nextParams, options) : undefined;
       const modelContextRefresh = await refreshCodexThreadModelBeforeTurn(
@@ -1399,7 +1408,9 @@
       // 直接 enqueueRequest → createRequest，所以统一挂在下面的 createRequest 上，每个请求只经过一次。
       const connectionParams = await prepareCodexManagedSessionConnection(String(method || ""),
         resumeParams, client.hostId, originalSendRequest.bind(client));
-      const nextParams = await prepareCodexThreadContextStart(String(method || ""), connectionParams, client.hostId);
+      const directParams = typeof prepareCodexDirectProviderStart === "function"
+        ? await prepareCodexDirectProviderStart(String(method || ""), connectionParams, client.hostId) : connectionParams;
+      const nextParams = await prepareCodexThreadContextStart(String(method || ""), directParams, client.hostId);
       const directTurn = typeof prepareCodexDirectProviderTurn === "function"
         ? await prepareCodexDirectProviderTurn(client, originalSendRequest.bind(client), String(method || ""), nextParams, options) : undefined;
       const modelContextRefresh = await refreshCodexThreadModelBeforeTurn(

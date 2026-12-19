@@ -381,6 +381,8 @@
     const members = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.row)));
     const plan = [...list.children].filter((node) => !members.has(node)
       && node.getAttribute("data-codex-plus-ext") !== codexPlusModelPickerGroupsExtMark);
+    const official = list.querySelector(":scope > .codex-plus-official-model-choices");
+    if (official) plan.splice(Math.min(1, plan.length), 0, official);
     // 「最近使用」排在原生前缀（标题/默认入口）之后、第一组标题之前。
     const recents = list.querySelector(`:scope > .${codexPlusModelPickerRecentsClass}`);
     if (recents) plan.push(recents);
@@ -1682,7 +1684,7 @@
   function codexPlusModelPickerNavigationKeydown(event) {
     const list = event.currentTarget;
     if (event.isComposing) return;
-    if (event.target.closest?.(".codex-plus-direct-provider-choices")) return;
+    if (event.target.closest?.(".codex-plus-direct-provider-choices, .codex-plus-official-model-choices")) return;
     if (codexPlusModelPickerGroupsState.viewMode === "list") {
       const header = event.target.closest?.(".codex-plus-model-group-header");
       if (header && (event.key === "Enter" || event.key === " ")) {
@@ -1894,12 +1896,128 @@
   /**
    * 打补丁主流程。返回是否改动了原生列表。
    */
-  // 直连保持单一传输：先明确切换供应商/额度通道，再由原生菜单选择该家的模型。
+  // 每次从当前菜单读取原生回调，不缓存会随 React 重建失效的 fiber/DOM。
+  function codexPlusModelPickerSelection(list) {
+    for (const row of list.querySelectorAll('[role="menuitemradio"]')) {
+      const key = Object.getOwnPropertyNames(row).find((name) => name.startsWith("__reactFiber$") || name.startsWith("__reactInternalInstance$"));
+      for (let fiber = key && row[key], depth = 0; fiber && depth < 32; fiber = fiber.return, depth++) {
+        const props = fiber.memoizedProps;
+        if (Array.isArray(props?.models) && typeof props.onSelectModel === "function") {
+          return { ...props, conversationId: props.conversationId
+            ?? (typeof locationThreadId === "function" ? locationThreadId() : undefined) };
+        }
+      }
+    }
+    return null;
+  }
+
+  async function codexPlusModelPickerSelectProvider(list, choice, model = "") {
+    const state = codexPlusModelPickerGroupsState.providerSelection;
+    if (!state || state.pending || (!model && choice.active)) return;
+    const zh = codexPlusModelPickerText().providers === "供应商";
+    // 切换前确认原生选择器可用；无法更新发送模型时不先改额度通道。
+    const initial = model ? codexPlusModelPickerSelection(list) : null;
+    if (model && (!initial || (typeof initial.hostId === "string" && initial.hostId !== "local"))) {
+      state.message = zh ? "当前模型菜单无法选择本地模型，请重新打开菜单" : "Reopen the local model menu to select a model";
+      codexPlusModelPickerProviderChoices(list);
+      return;
+    }
+    const conversationId = initial?.conversationId;
+    state.pending = true;
+    state.message = zh ? "正在切换供应商与模型…" : "Switching provider and model…";
+    codexPlusModelPickerProviderChoices(list);
+    let switched = false;
+    try {
+      if (model && typeof initial.onBeforeSelectModel === "function" && await initial.onBeforeSelectModel(model) === false) {
+        throw new Error(zh ? "当前会话暂不允许切换模型" : "Model selection is unavailable in this conversation");
+      }
+      const result = await postJson("/relay-profile/select", { profileId: choice.profileId, channel: choice.channel, ...(model ? { model } : {}) });
+      if (result?.status !== "ok") throw new Error(result?.message || "Provider switch failed");
+      switched = true;
+      if (!choice.active && typeof markCodexDirectProviderSwitch === "function") markCodexDirectProviderSwitch(result.activeRelayId);
+      if (!await loadBackendSettings()) throw new Error(zh ? "设置刷新失败，请重新打开模型菜单" : "Settings refresh failed; reopen the model menu");
+      const catalog = await loadCodexModelCatalog(true);
+      if (catalog?.status === "failed") throw new Error(catalog.message || (zh ? "模型目录刷新失败" : "Model catalog refresh failed"));
+      codexPlusModelPickerGroupsState.signature = "";
+      if (model) {
+        const currentList = list.isConnected ? list : codexPlusModelPickerList(codexPlusModelPickerMenu());
+        const current = currentList && codexPlusModelPickerSelection(currentList);
+        if (!current || current.conversationId !== conversationId || current.hostId !== initial.hostId) {
+          throw new Error(zh ? "会话或菜单已变化，请重新选择模型" : "Conversation changed; select the model again");
+        }
+        // 不沿用另一模型的推理强度；交给当前模型的原生默认值。
+        if (await current.onSelectModel(model) === false) {
+          throw new Error(zh ? "原生选择器未接受此模型，请刷新目录后重试" : "The native picker rejected this model; refresh and retry");
+        }
+      }
+      state.message = model ? (zh ? `已选择官方通道 · ${model}` : `Official channel · ${model}`)
+        : (zh ? "已切换，请选择此供应商的模型" : "Provider switched; select a model");
+    } catch (error) {
+      state.message = `${switched ? (zh ? "配置已切换；" : "Configuration switched; ") : ""}${String(error?.message || error)}`;
+    } finally {
+      state.pending = false;
+      codexPlusModelPickerProviderChoices(list);
+      codexPlusModelPickerSchedule(0);
+    }
+  }
+
+  function codexPlusModelPickerOfficialModels(list, choices, state) {
+    const official = choices.filter((choice) => choice.channel === "official");
+    const previous = list.querySelector(".codex-plus-official-model-choices");
+    const selection = official.length ? codexPlusModelPickerSelection(list) : null;
+    const selected = typeof selection?.model === "string" ? selection.model : selection?.model?.model;
+    const signature = JSON.stringify([official, state.pending, state.message, selected]);
+    if (previous?.dataset.signature === signature) return;
+    previous?.remove();
+    if (!official.length) return;
+    const zh = codexPlusModelPickerText().providers === "供应商";
+    const section = codexPlusModelPickerElement("div", "codex-plus-official-model-choices");
+    section.dataset.signature = signature;
+    section.setAttribute("role", "group");
+    section.setAttribute("aria-label", zh ? "官方通道模型" : "Official channel models");
+    section.setAttribute("aria-busy", String(state.pending));
+    for (const choice of official) {
+      const title = codexPlusModelPickerElement("div", "codex-plus-official-model-title");
+      title.textContent = official.length === 1 ? (zh ? "官方通道" : "Official channel") : `${zh ? "官方通道" : "Official channel"} · ${choice.name}`;
+      section.appendChild(title);
+      const models = [...new Set((Array.isArray(choice.models) ? choice.models : []).filter((model) => typeof model === "string" && model))];
+      for (const model of models) {
+        const button = codexPlusModelPickerElement("button", "codex-plus-official-model-select");
+        button.type = "button";
+        button.dataset.providerId = choice.id;
+        button.dataset.model = model;
+        button.textContent = model;
+        button.title = `${choice.name} · ${model}`;
+        button.setAttribute("aria-pressed", String(choice.active === true && selected === model));
+        button.disabled = state.pending;
+        button.addEventListener("pointerdown", (event) => event.stopPropagation());
+        button.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+        });
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          return codexPlusModelPickerSelectProvider(list, choice, model);
+        });
+        section.appendChild(button);
+      }
+      if (!models.length) {
+        const note = codexPlusModelPickerElement("div", "codex-plus-official-model-note");
+        note.textContent = zh ? "官方模型目录尚未加载，请先切换官方通道" : "Switch to the official channel to load its model catalog";
+        section.appendChild(note);
+      }
+    }
+    const heading = codexPlusModelPickerHeading(list);
+    list.insertBefore(section, heading?.nextSibling || list.firstChild);
+  }
+
+  // 直连保持单一传输；官方模型选择同时提交通道和模型，不混入 API 原生目录。
   function codexPlusModelPickerProviderChoices(list) {
     // 状态不绑在 DOM 上：切换会刷新目录，原生菜单可能在请求结束前重建。
     const state = codexPlusModelPickerGroupsState.providerSelection ||= { pending: false, message: "", choices: [] };
     const choices = codexModelCatalog?.providerChoices || (state.pending ? state.choices : []);
     const previous = list.querySelector(".codex-plus-direct-provider-choices");
+    codexPlusModelPickerOfficialModels(list, Array.isArray(choices) ? choices : [], state);
     const signature = JSON.stringify([choices || [], state.pending, state.message]);
     if (previous?.dataset.signature === signature) return;
     const expanded = state.expanded ||= new Set();
@@ -1955,29 +2073,7 @@
         select.addEventListener("click", async (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (state.pending || choice.active) return;
-          state.pending = true;
-          state.message = zh ? "正在切换供应商…" : "Switching provider…";
-          codexPlusModelPickerProviderChoices(list);
-          let switched = false;
-          try {
-            const result = await postJson("/relay-profile/select", { profileId: choice.profileId, channel: choice.channel });
-            if (result?.status !== "ok") throw new Error(result?.message || "Provider switch failed");
-            switched = true;
-            if (typeof markCodexDirectProviderSwitch === "function") markCodexDirectProviderSwitch(result.activeRelayId);
-            const loaded = await loadBackendSettings();
-            if (!loaded) throw new Error(zh ? "设置刷新失败，请重新打开模型菜单" : "Settings refresh failed; reopen the model menu");
-            const catalog = await loadCodexModelCatalog(true);
-            if (catalog?.status === "failed") throw new Error(catalog.message || (zh ? "模型目录刷新失败" : "Model catalog refresh failed"));
-            codexPlusModelPickerGroupsState.signature = "";
-            state.message = zh ? "已切换，请选择此供应商的模型" : "Provider switched; select a model";
-          } catch (error) {
-            state.message = `${switched ? (zh ? "配置已切换；" : "Configuration switched; ") : ""}${String(error?.message || error)}`;
-          } finally {
-            state.pending = false;
-            codexPlusModelPickerProviderChoices(list);
-            codexPlusModelPickerSchedule(0);
-          }
+          return codexPlusModelPickerSelectProvider(list, choice);
         });
       card.appendChild(details);
       providers.appendChild(card);
@@ -2072,6 +2168,7 @@
       list.setAttribute(codexPlusModelPickerRecentsHookAttr, "true");
     }
     codexPlusModelPickerSyncRecents(list, rows, groups);
+    if (mode === "list") codexPlusModelPickerApplyOrder(list, groups);
     if (focusedGroupId && (mode === "list" || !codexPlusModelPickerGroupsState.activeGroupId)) {
       list.querySelector(`[${codexPlusModelPickerGroupIdAttr}="${cssEscapeValue(focusedGroupId)}"]`)?.focus({ preventScroll: true });
     }
@@ -2107,6 +2204,14 @@
       .codex-plus-direct-provider-preview summary{cursor:pointer;overflow-wrap:anywhere}
       .codex-plus-direct-provider-models{padding:7px 0;color:var(--color-token-text-secondary,#999);line-height:1.7;overflow-wrap:anywhere;white-space:normal}
       .codex-plus-direct-provider-status{padding-top:6px;font-size:11px;color:var(--color-token-text-secondary,#999)}
+      .codex-plus-official-model-choices{display:flex;flex-direction:column;flex:0 0 auto;min-width:0;padding:4px 2px;border-bottom:1px solid var(--color-token-border-default,rgba(128,128,128,.25))}
+      .codex-plus-official-model-title{padding:7px 8px;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+      .codex-plus-official-model-select{display:block;box-sizing:border-box;width:100%;min-height:34px;height:auto;padding:7px 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:inherit;text-align:start;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+      .codex-plus-official-model-select:hover{background:var(--color-token-bg-secondary,rgba(128,128,128,.12))}
+      .codex-plus-official-model-select[aria-pressed="true"]{background:var(--color-token-bg-secondary,rgba(128,128,128,.12));font-weight:600}
+      .codex-plus-official-model-select:focus-visible{outline:1px solid currentColor;outline-offset:-1px}
+      .codex-plus-official-model-select:disabled{opacity:.6;cursor:wait}
+      .codex-plus-official-model-note{padding:7px 8px;font-size:11px;color:var(--color-token-text-secondary,#999)}
       .codex-plus-model-provider-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px 4px;min-width:0}
       .codex-plus-model-group-header{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;min-width:0;width:100%;box-sizing:border-box;margin:0;padding:10px 4px 8px;border:1px solid transparent;border-radius:8px;background:none;color:var(--color-token-text-primary,#dfdfdf);font:inherit;font-size:11px;line-height:16px;font-weight:500;letter-spacing:0;text-align:center;cursor:pointer;user-select:none;appearance:none}
       .codex-plus-model-group-header:hover{background:var(--color-token-bg-secondary,rgba(255,255,255,.04));color:var(--color-token-text-primary,#dfdfdf)}

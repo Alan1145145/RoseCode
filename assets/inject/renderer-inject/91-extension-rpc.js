@@ -21,7 +21,7 @@
    *   - `agent/request`：params `{ agent, turn, step, signal }`，返回 `{ provider, model, reasoningEffort }`。
    * 同一条用户消息只跑一次这两条链（按 clientUserMessageId 缓存），结果套用到它的所有候选帧上。
    */
-  const codexPlusRpcInterceptorVersion = 8;
+  const codexPlusRpcInterceptorVersion = 9;
   const codexPlusRpcMiddlewareTimeoutMs = 5000;
   const codexPlusRpcOpaque = Symbol("codexPlusRpcOpaque");
   const codexPlusRpcSourceItem = Symbol("codexPlusRpcSourceItem");
@@ -36,6 +36,10 @@
 
   function codexPlusRpcContextEnabled() {
     return typeof codexPerModelContextEnabled === "function" && codexPerModelContextEnabled();
+  }
+
+  function codexPlusRpcConnectionEnabled() {
+    return typeof codexDirectProviderTurnRequired === "function" && codexDirectProviderTurnRequired();
   }
 
   function codexPlusRpcReceiverHost(port, expr) {
@@ -292,18 +296,22 @@
     const method = args[0];
     const refreshContext = hostId === "local" && codexPlusRpcContextEnabled()
       && ["thread/start", "thread/fork"].includes(method);
-    if (typeof method !== "string" || (!codexPlusRpcWantsRequestChain() && !refreshContext)) return null;
+    const refreshConnection = hostId === "local" && codexPlusRpcConnectionEnabled()
+      && ["thread/start", "thread/fork"].includes(method);
+    if (typeof method !== "string" || (!codexPlusRpcWantsRequestChain() && !refreshContext && !refreshConnection)) return null;
     const plan = async () => {
       const params = codexPlusRpcDecode(args[1]);
       const next = await codexPlusRpcRunRequestChain(method, params);
       if (next === params) return null;
       return ["push", [...expr.slice(0, 3), [method, codexPlusRpcEncode(next), ...args.slice(2)], ...expr.slice(4)], ...frame.slice(2)];
     };
-    if (refreshContext) {
+    if (refreshContext || refreshConnection) {
       plan.context = async (nextFrame) => {
         const nextExpr = nextFrame[1];
         const nextArgs = nextExpr[3];
-        const params = await prepareCodexThreadContextStart(method, codexPlusRpcDecode(nextArgs[1]), hostId);
+        let params = codexPlusRpcDecode(nextArgs[1]);
+        if (refreshConnection) params = await prepareCodexDirectProviderStart(method, params, hostId);
+        if (refreshContext) params = await prepareCodexThreadContextStart(method, params, hostId);
         return ["push", [...nextExpr.slice(0, 3), [method, codexPlusRpcEncode(params), ...nextArgs.slice(2)],
           ...nextExpr.slice(4)], ...nextFrame.slice(2)];
       };
@@ -316,8 +324,9 @@
     const expr = frame[1];
     const args = expr[3];
     const refreshContext = hostId === "local" && codexPlusRpcContextEnabled();
+    const refreshConnection = hostId === "local" && codexPlusRpcConnectionEnabled();
     if (!codexPlusRpcIsPlainObject(args[0]) || !Array.isArray(args[0].input)
-        || (!codexPlusRpcWantsTurnHooks() && !refreshContext)) return null;
+        || (!codexPlusRpcWantsTurnHooks() && !refreshContext && !refreshConnection)) return null;
     const plan = async (signal) => {
       let params = codexPlusRpcDecode(args[0]);
       const outcome = await codexPlusRpcProcessTurn({
@@ -332,12 +341,14 @@
       }
       return ["push", [...expr.slice(0, 3), [codexPlusRpcEncode(params), ...args.slice(1)], ...expr.slice(4)], ...frame.slice(2)];
     };
-    if (refreshContext) {
+    if (refreshContext || refreshConnection) {
       plan.context = async (nextFrame) => {
         if (nextFrame[1][2][0] !== "startConversation") return nextFrame;
         const nextExpr = nextFrame[1];
         const nextArgs = nextExpr[3];
-        const params = await prepareCodexThreadContextStart("thread/start", codexPlusRpcDecode(nextArgs[0]), hostId);
+        let params = codexPlusRpcDecode(nextArgs[0]);
+        if (refreshConnection) params = await prepareCodexDirectProviderStart("thread/start", params, hostId);
+        if (refreshContext) params = await prepareCodexThreadContextStart("thread/start", params, hostId);
         return ["push", [...nextExpr.slice(0, 3), [codexPlusRpcEncode(params), ...nextArgs.slice(1)],
           ...nextExpr.slice(4)], ...nextFrame.slice(2)];
       };
@@ -352,7 +363,8 @@
     const hasStart = codexPlusRpcIsPlainObject(value.start?.request) && Array.isArray(value.start.request.input);
     const hasSteer = codexPlusRpcIsPlainObject(value.steer) && Array.isArray(value.steer.input);
     const refreshContext = hasStart && value.executionHostId === "local" && codexPlusRpcContextEnabled();
-    if ((!hasStart && !hasSteer) || (!codexPlusRpcWantsTurnHooks() && !refreshContext)) return null;
+    const refreshConnection = hasStart && value.executionHostId === "local" && codexPlusRpcConnectionEnabled();
+    if ((!hasStart && !hasSteer) || (!codexPlusRpcWantsTurnHooks() && !refreshContext && !refreshConnection)) return null;
     const plan = async (signal) => {
       const decoded = codexPlusRpcDecode(value);
       const conversationId = decoded.conversationId;
@@ -388,7 +400,7 @@
       }
       return ["resolve", frame[1], codexPlusRpcEncode(decoded), ...frame.slice(3)];
     };
-    if (refreshContext) {
+    if (refreshContext || refreshConnection) {
       plan.context = async (nextFrame) => {
         if (nextFrame[0] !== "resolve") return nextFrame;
         const decoded = codexPlusRpcDecode(nextFrame[2]);
@@ -397,7 +409,7 @@
           client = await codexPlusAppServerClient("local");
         } catch (error) {
           // 本轮仅跳过无法连接的上下文增强，保留已应用的中间件改写。
-          if (!(error instanceof CodexPlusAppServerDiscoveryError)) throw error;
+          if (refreshConnection || !(error instanceof CodexPlusAppServerDiscoveryError)) throw error;
           sendCodexPlusDiagnostic("composer_context_fail_open", { errorMessage: error.message });
           return nextFrame;
         }
@@ -410,8 +422,12 @@
           if (method === "thread/resume" && params.config) return client.resumeThread(params);
           return client.sendRequest(method, params, options);
         };
-        await refreshCodexThreadModelBeforeTurn({ hostId: "local" }, sendRequest,
+        const directTurn = refreshConnection
+          ? await prepareCodexDirectProviderTurn({ hostId: "local" }, sendRequest,
+            "turn/start", decoded.start.request) : undefined;
+        if (refreshContext) await refreshCodexThreadModelBeforeTurn({ hostId: "local" }, sendRequest,
           "turn/start", decoded.start.request);
+        if (directTurn !== undefined) assertCodexDirectProviderTurnReady(directTurn);
         return nextFrame;
       };
       plan.contextFailure = (reason) => ["reject", frame[1], ["error", "Error", reason]];

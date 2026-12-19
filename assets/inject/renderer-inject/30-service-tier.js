@@ -351,6 +351,7 @@
   }
 
   async function prewarmCodexManagedSession(client, prewarm, params, options) {
+    const directProviderState = window.__codexPlusDirectProviderSwitch;
     // 预创建直接走原生队列，不经过 sendRequest；必须在这个入口同样固定连接。
     if (client.hostId === "local" && window.__codexSessionDeleteBridge
         && codexRemoteSessionActiveProfile()?.relayMode === "aggregate") {
@@ -358,11 +359,17 @@
     }
     let nextParams = applyCodexManagedSessionConnection("thread/start",
       params, client.hostId);
+    if (typeof prepareCodexDirectProviderStart === "function") {
+      nextParams = await prepareCodexDirectProviderStart("thread/start", nextParams, client.hostId);
+    }
     if (typeof prepareCodexThreadContextStart === "function") {
       nextParams = await prepareCodexThreadContextStart("thread/start", nextParams, client.hostId);
     }
     const result = await prewarm(nextParams, options);
     noteCodexManagedSessionStart("thread/start", nextParams, result, client.hostId);
+    if (typeof noteCodexDirectProviderStart === "function") {
+      noteCodexDirectProviderStart("thread/start", nextParams, result, client.hostId, directProviderState);
+    }
     if (typeof noteCodexThreadRuntimeContext === "function") {
       noteCodexThreadRuntimeContext("thread/start", nextParams, result, client.hostId);
     }

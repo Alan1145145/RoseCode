@@ -24,6 +24,42 @@ fn cached_official_models(home: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 内部路由专用：只读取当前通道实际写入的连接字段，不进入公开目录或拓展 API。
+/// app-server 恢复历史会话会保留旧 provider 快照，必须显式覆盖本轮连接。
+pub(crate) fn connection_in_home(settings: &BackendSettings, home: &Path, profile_id: &str) -> anyhow::Result<Value> {
+    anyhow::ensure!(settings.relay_profiles_enabled && settings.active_relay_id == profile_id,
+        "供应商配置已变化，请重新选择供应商");
+    let profile = settings.relay_profiles.iter().find(|entry| entry.id == profile_id)
+        .context("当前供应商已不存在")?;
+    anyhow::ensure!(profile.relay_mode != RelayMode::Aggregate, "聚合供应商使用专用连接恢复");
+    let text = std::fs::read_to_string(home.join("config.toml")).context("读取当前供应商连接失败")?;
+    let parsed: toml::Value = toml::from_str(&text).context("解析当前供应商连接失败")?;
+    let provider = parsed.get("model_provider").and_then(toml::Value::as_str).unwrap_or("openai");
+    anyhow::ensure!(!provider.trim().is_empty(), "当前供应商连接身份为空");
+    let mut config = serde_json::Map::new();
+    config.insert("model_provider".into(), json!(provider));
+    let providers = parsed.get("model_providers");
+    if provider != "openai" {
+        let table = providers.and_then(|tables| tables.get(provider)).context("当前供应商连接表不存在")?;
+        anyhow::ensure!(table.is_table(), "当前供应商连接表格式无效");
+        config.insert(format!("model_providers.{provider}"), serde_json::to_value(table)?);
+    }
+    for key in ["openai_base_url", "chatgpt_base_url"] {
+        if let Some(value) = parsed.get(key) {
+            config.insert(key.into(), serde_json::to_value(value)?);
+        }
+    }
+    if provider == "openai" {
+        if crate::official_login::is_official_login_profile(profile) {
+            config.entry("openai_base_url").or_insert_with(|| json!(crate::official_login::OFFICIAL_LOGIN_BASE_URL));
+        }
+        if let Some(table) = providers.and_then(|tables| tables.get("openai")) {
+            config.insert("model_providers.openai".into(), serde_json::to_value(table)?);
+        }
+    }
+    Ok(json!({ "status": "ok", "profileId": profile_id, "provider": provider, "config": config }))
+}
+
 pub(crate) fn choices(settings: &BackendSettings, home: &Path) -> Value {
     if !settings.relay_profiles_enabled
         || settings.active_relay_id == crate::gateway::apply::CODEX_GATEWAY_RELAY_ID
@@ -190,6 +226,50 @@ pub fn select_in_home(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_connection_contains_only_active_transport_and_keeps_custom_auth_headers() {
+        let home = tempfile::tempdir().unwrap();
+        let mut settings = BackendSettings::default();
+        settings.relay_profiles_enabled = true;
+        settings.active_relay_id = "a".into();
+        settings.relay_profiles = vec![RelayProfile { id: "a".into(), relay_mode: RelayMode::PureApi,
+            ..RelayProfile::default() }];
+        let text = "model_provider = 'vendor'\nmodel='fixture'\n[mcp_servers.private]\nurl='fixture-private-mcp'\n[model_providers.vendor]\nname='A'\nbase_url='https://fixture-a.example/v1'\nwire_api='responses'\nexperimental_bearer_token='fixture-active-key'\nrequires_openai_auth=false\n[model_providers.vendor.http_headers]\nX-Fixture='fixture-header'\n[model_providers.other]\nname='B'\nexperimental_bearer_token='fixture-other-key'\n";
+        std::fs::write(home.path().join("config.toml"), text).unwrap();
+        std::fs::write(home.path().join("auth.json"), "fixture-auth-not-read").unwrap();
+        let result = connection_in_home(&settings, home.path(), "a").unwrap();
+        assert_eq!(result["provider"], "vendor");
+        assert_eq!(result["config"]["model_providers.vendor"]["experimental_bearer_token"], "fixture-active-key");
+        assert_eq!(result["config"]["model_providers.vendor"]["http_headers"]["X-Fixture"], "fixture-header");
+        assert!(!result.to_string().contains("fixture-other-key"));
+        assert!(!result.to_string().contains("fixture-private-mcp"));
+        assert!(!result.to_string().contains("fixture-auth-not-read"));
+        assert!(result["config"].get("model").is_none());
+        assert_eq!(std::fs::read_to_string(home.path().join("config.toml")).unwrap(), text);
+        assert!(connection_in_home(&settings, home.path(), "b").is_err());
+        settings.relay_profiles_enabled = false;
+        assert!(connection_in_home(&settings, home.path(), "a").is_err());
+    }
+
+    #[test]
+    fn runtime_official_connection_resets_stale_base_and_rejects_invalid_api_config() {
+        let home = tempfile::tempdir().unwrap();
+        let mut settings = BackendSettings::default();
+        settings.relay_profiles_enabled = true;
+        settings.active_relay_id = "a".into();
+        settings.relay_profiles = vec![RelayProfile { id: "a".into(), relay_mode: RelayMode::Official,
+            ..RelayProfile::default() }];
+        std::fs::write(home.path().join("config.toml"), "model='official-model'\n").unwrap();
+        let result = connection_in_home(&settings, home.path(), "a").unwrap();
+        assert_eq!(result["provider"], "openai");
+        assert_eq!(result["config"]["openai_base_url"], crate::official_login::OFFICIAL_LOGIN_BASE_URL);
+        for text in ["not valid TOML", "model_provider='missing'\n"] {
+            std::fs::write(home.path().join("config.toml"), text).unwrap();
+            assert!(connection_in_home(&settings, home.path(), "a").is_err());
+            assert_eq!(std::fs::read_to_string(home.path().join("config.toml")).unwrap(), text);
+        }
+    }
 
     #[test]
     fn choices_keep_official_and_api_models_separate_and_exclude_credentials() {

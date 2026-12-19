@@ -432,7 +432,7 @@
   const codexPlusSettingsKey = "codexPlusSettings";
   const codexThreadScrollKey = "codexThreadScroll";
   const codexServiceTierRequestOverrideVersion = "10";
-  const codexAppServerModelRequestPatchVersion = "38";
+  const codexAppServerModelRequestPatchVersion = "39";
   const codexAppServerClientCaptureMarker = "AppServerRequestClient is missing a message dispatcher";
   const codexAppServerClientCaptureAnchor = "async sendRequest(";
   const codexRemoteSessionRecoveryVersion = "8";
@@ -4455,6 +4455,7 @@
   }
 
   async function prewarmCodexManagedSession(client, prewarm, params, options) {
+    const directProviderState = window.__codexPlusDirectProviderSwitch;
     // 预创建直接走原生队列，不经过 sendRequest；必须在这个入口同样固定连接。
     if (client.hostId === "local" && window.__codexSessionDeleteBridge
         && codexRemoteSessionActiveProfile()?.relayMode === "aggregate") {
@@ -4462,11 +4463,17 @@
     }
     let nextParams = applyCodexManagedSessionConnection("thread/start",
       params, client.hostId);
+    if (typeof prepareCodexDirectProviderStart === "function") {
+      nextParams = await prepareCodexDirectProviderStart("thread/start", nextParams, client.hostId);
+    }
     if (typeof prepareCodexThreadContextStart === "function") {
       nextParams = await prepareCodexThreadContextStart("thread/start", nextParams, client.hostId);
     }
     const result = await prewarm(nextParams, options);
     noteCodexManagedSessionStart("thread/start", nextParams, result, client.hostId);
+    if (typeof noteCodexDirectProviderStart === "function") {
+      noteCodexDirectProviderStart("thread/start", nextParams, result, client.hostId, directProviderState);
+    }
     if (typeof noteCodexThreadRuntimeContext === "function") {
       noteCodexThreadRuntimeContext("thread/start", nextParams, result, client.hostId);
     }
@@ -5155,7 +5162,90 @@
   }
   // 仅菜单明确切换后启用；普通启动、网关和远端会话沿用原有行为。
   function markCodexDirectProviderSwitch(profileId) {
-    window.__codexPlusDirectProviderSwitch = { profileId, threads: new Map(), pending: new Set() };
+    window.__codexPlusDirectProviderSwitch = { profileId, threads: new Map(), pending: new Set(), newMessages: new Set() };
+  }
+
+  function codexDirectProviderTurnRequired() {
+    return !!window.__codexPlusDirectProviderSwitch
+      || (typeof codexPlusModelPickerGroupsState !== "undefined"
+        && codexPlusModelPickerGroupsState.providerSelection?.pending === true);
+  }
+
+  function codexDirectProviderTarget() {
+    if (codexPlusBackendSettings.activeRelayCodexProvider) return codexPlusBackendSettings.activeRelayCodexProvider;
+    const profile = (codexPlusBackendSettings.relayProfiles || [])
+      .find((entry) => entry?.id === codexPlusBackendSettings.activeRelayId);
+    // 官方配置可省略 model_provider，Codex 原生默认就是 openai。
+    return profile?.relayMode === "official" && !profile.officialMixApiKey ? "openai" : "";
+  }
+
+  async function codexDirectProviderConnection(state) {
+    if (state.connection) return state.connection;
+    if (!state.connectionPromise) {
+      state.connectionPromise = (async () => {
+        const result = await postJson("/relay-profile/connection", { profileId: state.profileId });
+        assertCodexDirectProviderTurnReady(state);
+        if (result?.status !== "ok" || result.profileId !== state.profileId
+            || !result.provider || result.provider !== codexDirectProviderTarget()
+            || !result.config || typeof result.config !== "object" || Array.isArray(result.config)) {
+          throw new Error("读取当前供应商连接失败，请刷新后重试");
+        }
+        state.connection = result;
+        return result;
+      })().finally(() => { state.connectionPromise = null; });
+    }
+    return state.connectionPromise;
+  }
+
+  function codexDirectProviderConfig(config, connection) {
+    const next = { ...(config || {}) };
+    for (const key of Object.keys(next)) {
+      if (["model_provider", "model_providers", "openai_base_url", "chatgpt_base_url"].includes(key)
+          || key.startsWith("model_providers.")) delete next[key];
+    }
+    return { ...next, ...connection.config };
+  }
+
+  async function prepareCodexDirectProviderStart(method, params, hostId) {
+    if (hostId === "local" && method === "send-cli-request-for-host" && params?.method) {
+      if ([params.hostId, params.host_id].some((host) => typeof host === "string" && host !== "local")) return params;
+      const host = JSON.stringify([params.hostId, params.host_id, params.method]);
+      const inner = params.params;
+      const next = await prepareCodexDirectProviderStart(String(params.method), inner, hostId);
+      if (host !== JSON.stringify([params.hostId, params.host_id, params.method]) || inner !== params.params) {
+        throw new Error("会话主机已变化，请重新打开会话");
+      }
+      return next === inner ? params : { ...params, params: next };
+    }
+    if (hostId !== "local" || !["thread/start", "thread/fork"].includes(method)
+        || !params || !codexDirectProviderTurnRequired()) return params;
+    if ([params.hostId, params.host_id].some((host) => typeof host === "string" && host !== "local")) return params;
+    const state = window.__codexPlusDirectProviderSwitch || null;
+    assertCodexDirectProviderTurnReady(state);
+    if (!state) return params;
+    state.newMessages ||= new Set();
+    if (codexPlusBackendSettings.activeRelayId !== state.profileId
+        && !await loadBackendSettingsState(codexAppServerPreparationTimeoutMs)) {
+      throw new Error("供应商设置读取失败，请刷新后重试");
+    }
+    assertCodexDirectProviderTurnReady(state);
+    if (!codexPlusBackendSettings.relayProfilesEnabled || codexPlusBackendSettings.activeRelayId !== state.profileId) {
+      throw new Error("供应商配置已变化，请重新选择供应商");
+    }
+    const target = codexDirectProviderTarget();
+    if (!target) throw new Error("当前供应商连接不可用，请刷新后重新选择");
+    const profile = (codexPlusBackendSettings.relayProfiles || []).find((entry) => entry?.id === state.profileId);
+    if (profile?.relayMode === "aggregate") return params;
+    if (method === "thread/fork" && params.experimentalPredictionMode === true) return params;
+    const connection = await codexDirectProviderConnection(state);
+    assertCodexDirectProviderTurnReady(state);
+    const next = { ...params, modelProvider: connection.provider, config: codexDirectProviderConfig(params.config, connection) };
+    delete next.model_provider;
+    if (typeof params.clientUserMessageId === "string" && params.clientUserMessageId) {
+      state.newMessages.add(params.clientUserMessageId);
+      if (state.newMessages.size > 256) state.newMessages.delete(state.newMessages.values().next().value);
+    }
+    return next;
   }
 
   function assertCodexDirectProviderTurnReady(state) {
@@ -5175,7 +5265,7 @@
     // 已加载 resume 的回包不能证明它重建过连接；只信新建会话。
     if (method !== "thread/start" || !result?.thread?.id
         || codexPlusBackendSettings.activeRelayId !== state.profileId
-        || result.modelProvider !== codexPlusBackendSettings.activeRelayCodexProvider) return;
+        || result.modelProvider !== codexDirectProviderTarget()) return;
     state.threads.set(result.thread.id, true);
     if (state.threads.size > 256) state.threads.delete(state.threads.keys().next().value);
   }
@@ -5184,15 +5274,27 @@
     if (client.hostId !== "local") return undefined;
     if ([params?.hostId, params?.host_id].some((host) => typeof host === "string" && host !== "local")) return undefined;
     if (method === "send-cli-request-for-host" && params?.method) {
-      return prepareCodexDirectProviderTurn(client,
-        (nestedMethod, nestedParams, nestedOptions) => sendRequest(method,
-          { ...params, method: nestedMethod, params: nestedParams }, nestedOptions),
+      const before = JSON.stringify([params.hostId, params.host_id, params.method]);
+      const inner = params.params;
+      const checkEnvelope = () => {
+        if (before !== JSON.stringify([params.hostId, params.host_id, params.method]) || inner !== params.params) {
+          throw new Error("会话主机已变化，请重新打开会话");
+        }
+      };
+      const result = await prepareCodexDirectProviderTurn(client,
+        (nestedMethod, nestedParams, nestedOptions) => {
+          checkEnvelope();
+          return sendRequest(method, { ...params, method: nestedMethod, params: nestedParams }, nestedOptions);
+        },
         String(params.method), params.params, options);
+      checkEnvelope();
+      return result;
     }
     if (method !== "turn/start") return undefined;
     const state = window.__codexPlusDirectProviderSwitch || null;
     assertCodexDirectProviderTurnReady(state);
     if (!state || !params?.threadId) return state;
+    state.newMessages ||= new Set();
     if (codexPlusBackendSettings.activeRelayId !== state.profileId) {
       if (!await loadBackendSettingsState(codexAppServerPreparationTimeoutMs)) {
         throw new Error("供应商设置读取失败，请刷新后重新发送");
@@ -5211,40 +5313,66 @@
         || window.__codexPlusContextRefreshPending?.has(params.threadId)) {
       throw new Error("此会话正在检查连接，请稍后重新发送");
     }
-    state.pending.add(params.threadId);
+    const threadId = params.threadId;
+    const requestKey = () => JSON.stringify([params.threadId, params.hostId, params.host_id, params.model,
+      params.collaborationMode, params.effort, params.serviceTier]);
+    const before = requestKey();
+    const check = () => {
+      assertCodexDirectProviderTurnReady(state);
+      if (before !== requestKey()) throw new Error("会话设置已变化，请重新发送");
+    };
+    state.pending.add(threadId);
     try {
       const recoveryOptions = codexManagedSessionRecoveryOptions(options);
-      const target = codexPlusBackendSettings.activeRelayCodexProvider;
+      const connection = await codexDirectProviderConnection(state);
+      check();
+      const target = connection.provider;
       if (!target) throw new Error("当前供应商连接不可用，请刷新后重新选择");
-      const read = await sendRequest("thread/read", { threadId: params.threadId, includeTurns: false }, recoveryOptions);
-      assertCodexDirectProviderTurnReady(state);
+      const read = await sendRequest("thread/read", { threadId, includeTurns: false }, recoveryOptions);
+      check();
       if (!["idle", "notLoaded"].includes(read?.thread?.status?.type)) {
         throw new Error("请先停止当前回复，再切换此会话的供应商");
       }
       if (read.thread.ephemeral === true) throw new Error("此临时会话不能恢复连接，请新建会话使用所选供应商");
       const turns = await sendRequest("thread/turns/list",
-        { threadId: params.threadId, limit: 1, itemsView: "notLoaded" }, recoveryOptions);
-      assertCodexDirectProviderTurnReady(state);
-      if (!turns?.data?.length) throw new Error("此空白会话仍保留旧连接，请新建会话使用所选供应商");
-      const current = await sendRequest("thread/resume", { threadId: params.threadId, excludeTurns: true }, recoveryOptions);
-      assertCodexDirectProviderTurnReady(state);
-      if (current?.thread?.status?.type !== "idle") throw new Error("请先停止当前回复，再切换此会话的供应商");
-      // app-server 新建/恢复会话会重读当前配置，避免给 renderer 增加凭据副本。
-      // 保留当前权限、工作目录与用户选择的模型，只替换连接身份。
-      const resume = codexThreadReloadParams(params.threadId, current, params);
+        { threadId, limit: 1, itemsView: "notLoaded" }, recoveryOptions);
+      check();
+      if (!turns?.data?.length) {
+        if (state.newMessages.has(params.clientUserMessageId) && read.thread.modelProvider === target) {
+          state.threads.set(threadId, true);
+          if (state.threads.size > 256) state.threads.delete(state.threads.keys().next().value);
+          return state;
+        }
+        throw new Error("此空白会话仍保留旧连接，请新建会话使用所选供应商");
+      }
+      const current = read.thread.status.type === "idle"
+        ? await sendRequest("thread/resume", { threadId, excludeTurns: true }, recoveryOptions) : null;
+      check();
+      if (current && current.thread?.status?.type !== "idle") throw new Error("请先停止当前回复，再切换此会话的供应商");
+      // 历史恢复会保留旧连接快照，必须显式传入所选通道当前生效的 provider 表。
+      // 仅内部路由提供连接字段；保留当前权限、工作目录与用户选择的模型。
+      const resume = codexThreadReloadParams(threadId, current, params);
       resume.modelProvider = target;
-      await sendRequest("thread/unsubscribe", { threadId: params.threadId }, recoveryOptions);
-      assertCodexDirectProviderTurnReady(state);
+      resume.config = codexDirectProviderConfig(resume.config, connection);
+      await sendRequest("thread/unsubscribe", { threadId }, recoveryOptions);
+      check();
+      // 新版 Codex 取消订阅后仍保留连接约 30 分钟；resume 的 provider 字符串
+      // 即使相同也不能证明 URL/Key 已更换。只有确实卸载后才允许恢复并发送。
+      const unloaded = await sendRequest("thread/read", { threadId, includeTurns: false }, recoveryOptions);
+      check();
+      if (unloaded?.thread?.status?.type !== "notLoaded") {
+        throw new Error("当前 Codex 仍保留此会话的旧连接；请新建会话使用所选通道，消息尚未发送");
+      }
       const result = await sendRequest("thread/resume", resume, recoveryOptions);
-      assertCodexDirectProviderTurnReady(state);
+      check();
       if (result?.modelProvider !== target || result?.thread?.status?.type !== "idle") {
         throw new Error("会话尚未采用所选供应商，请重新打开会话后重试");
       }
-      state.threads.set(params.threadId, true);
+      state.threads.set(threadId, true);
       if (state.threads.size > 256) state.threads.delete(state.threads.keys().next().value);
       return state;
     } finally {
-      state.pending.delete(params.threadId);
+      state.pending.delete(threadId);
     }
   }
   // 原生准备会话时会读取本地配置；该 fetch 没有默认超时，丢失响应会同时
@@ -11714,6 +11842,13 @@
     }
     // 同一来源的短暂错误保留成功快照；换供应商时绝不沿用另一家的目录。
     if (sourceChanged) {
+      // 已经从菜单切换过的运行窗口，也要跟随管理器后来选择的供应商。
+      if (window.__codexPlusDirectProviderSwitch
+          && (window.__codexPlusDirectProviderSwitch.profileId !== next?.activeRelayId
+            || (previous?.modelCatalogSourceIdentity && previous.modelCatalogSourceIdentity !== next?.modelCatalogSourceIdentity))
+          && typeof markCodexDirectProviderSwitch === "function") {
+        markCodexDirectProviderSwitch(next?.activeRelayId);
+      }
       codexModelCatalog = { status: "loading", model: "", default_model: "", models: [], sources: [] };
       codexModelCatalogRuntime.catalog = codexModelCatalog;
       window.__codexPlusModelPickerGroupsRuntime?.catalogChanged?.({ sourceChanged: true });
@@ -12687,7 +12822,9 @@
       const resumeParams = await prepareCodexPureApiResume(String(method || ""), providerParams, client.hostId, providerRefreshFailed, originalSendRequest);
       const connectionParams = await prepareCodexManagedSessionConnection(String(method || ""),
         resumeParams, client.hostId, originalSendRequest);
-      const nextParams = await prepareCodexThreadContextStart(String(method || ""), connectionParams, client.hostId);
+      const directParams = typeof prepareCodexDirectProviderStart === "function"
+        ? await prepareCodexDirectProviderStart(String(method || ""), connectionParams, client.hostId) : connectionParams;
+      const nextParams = await prepareCodexThreadContextStart(String(method || ""), directParams, client.hostId);
       const directTurn = typeof prepareCodexDirectProviderTurn === "function"
         ? await prepareCodexDirectProviderTurn(client, originalSendRequest, String(method || ""), nextParams, options) : undefined;
       const modelContextRefresh = await refreshCodexThreadModelBeforeTurn(
@@ -12945,7 +13082,9 @@
       // 直接 enqueueRequest → createRequest，所以统一挂在下面的 createRequest 上，每个请求只经过一次。
       const connectionParams = await prepareCodexManagedSessionConnection(String(method || ""),
         resumeParams, client.hostId, originalSendRequest.bind(client));
-      const nextParams = await prepareCodexThreadContextStart(String(method || ""), connectionParams, client.hostId);
+      const directParams = typeof prepareCodexDirectProviderStart === "function"
+        ? await prepareCodexDirectProviderStart(String(method || ""), connectionParams, client.hostId) : connectionParams;
+      const nextParams = await prepareCodexThreadContextStart(String(method || ""), directParams, client.hostId);
       const directTurn = typeof prepareCodexDirectProviderTurn === "function"
         ? await prepareCodexDirectProviderTurn(client, originalSendRequest.bind(client), String(method || ""), nextParams, options) : undefined;
       const modelContextRefresh = await refreshCodexThreadModelBeforeTurn(
@@ -13568,6 +13707,8 @@
     const members = new Set(groups.flatMap((group) => group.entries.map((entry) => entry.row)));
     const plan = [...list.children].filter((node) => !members.has(node)
       && node.getAttribute("data-codex-plus-ext") !== codexPlusModelPickerGroupsExtMark);
+    const official = list.querySelector(":scope > .codex-plus-official-model-choices");
+    if (official) plan.splice(Math.min(1, plan.length), 0, official);
     // 「最近使用」排在原生前缀（标题/默认入口）之后、第一组标题之前。
     const recents = list.querySelector(`:scope > .${codexPlusModelPickerRecentsClass}`);
     if (recents) plan.push(recents);
@@ -14869,7 +15010,7 @@
   function codexPlusModelPickerNavigationKeydown(event) {
     const list = event.currentTarget;
     if (event.isComposing) return;
-    if (event.target.closest?.(".codex-plus-direct-provider-choices")) return;
+    if (event.target.closest?.(".codex-plus-direct-provider-choices, .codex-plus-official-model-choices")) return;
     if (codexPlusModelPickerGroupsState.viewMode === "list") {
       const header = event.target.closest?.(".codex-plus-model-group-header");
       if (header && (event.key === "Enter" || event.key === " ")) {
@@ -15081,12 +15222,128 @@
   /**
    * 打补丁主流程。返回是否改动了原生列表。
    */
-  // 直连保持单一传输：先明确切换供应商/额度通道，再由原生菜单选择该家的模型。
+  // 每次从当前菜单读取原生回调，不缓存会随 React 重建失效的 fiber/DOM。
+  function codexPlusModelPickerSelection(list) {
+    for (const row of list.querySelectorAll('[role="menuitemradio"]')) {
+      const key = Object.getOwnPropertyNames(row).find((name) => name.startsWith("__reactFiber$") || name.startsWith("__reactInternalInstance$"));
+      for (let fiber = key && row[key], depth = 0; fiber && depth < 32; fiber = fiber.return, depth++) {
+        const props = fiber.memoizedProps;
+        if (Array.isArray(props?.models) && typeof props.onSelectModel === "function") {
+          return { ...props, conversationId: props.conversationId
+            ?? (typeof locationThreadId === "function" ? locationThreadId() : undefined) };
+        }
+      }
+    }
+    return null;
+  }
+
+  async function codexPlusModelPickerSelectProvider(list, choice, model = "") {
+    const state = codexPlusModelPickerGroupsState.providerSelection;
+    if (!state || state.pending || (!model && choice.active)) return;
+    const zh = codexPlusModelPickerText().providers === "供应商";
+    // 切换前确认原生选择器可用；无法更新发送模型时不先改额度通道。
+    const initial = model ? codexPlusModelPickerSelection(list) : null;
+    if (model && (!initial || (typeof initial.hostId === "string" && initial.hostId !== "local"))) {
+      state.message = zh ? "当前模型菜单无法选择本地模型，请重新打开菜单" : "Reopen the local model menu to select a model";
+      codexPlusModelPickerProviderChoices(list);
+      return;
+    }
+    const conversationId = initial?.conversationId;
+    state.pending = true;
+    state.message = zh ? "正在切换供应商与模型…" : "Switching provider and model…";
+    codexPlusModelPickerProviderChoices(list);
+    let switched = false;
+    try {
+      if (model && typeof initial.onBeforeSelectModel === "function" && await initial.onBeforeSelectModel(model) === false) {
+        throw new Error(zh ? "当前会话暂不允许切换模型" : "Model selection is unavailable in this conversation");
+      }
+      const result = await postJson("/relay-profile/select", { profileId: choice.profileId, channel: choice.channel, ...(model ? { model } : {}) });
+      if (result?.status !== "ok") throw new Error(result?.message || "Provider switch failed");
+      switched = true;
+      if (!choice.active && typeof markCodexDirectProviderSwitch === "function") markCodexDirectProviderSwitch(result.activeRelayId);
+      if (!await loadBackendSettings()) throw new Error(zh ? "设置刷新失败，请重新打开模型菜单" : "Settings refresh failed; reopen the model menu");
+      const catalog = await loadCodexModelCatalog(true);
+      if (catalog?.status === "failed") throw new Error(catalog.message || (zh ? "模型目录刷新失败" : "Model catalog refresh failed"));
+      codexPlusModelPickerGroupsState.signature = "";
+      if (model) {
+        const currentList = list.isConnected ? list : codexPlusModelPickerList(codexPlusModelPickerMenu());
+        const current = currentList && codexPlusModelPickerSelection(currentList);
+        if (!current || current.conversationId !== conversationId || current.hostId !== initial.hostId) {
+          throw new Error(zh ? "会话或菜单已变化，请重新选择模型" : "Conversation changed; select the model again");
+        }
+        // 不沿用另一模型的推理强度；交给当前模型的原生默认值。
+        if (await current.onSelectModel(model) === false) {
+          throw new Error(zh ? "原生选择器未接受此模型，请刷新目录后重试" : "The native picker rejected this model; refresh and retry");
+        }
+      }
+      state.message = model ? (zh ? `已选择官方通道 · ${model}` : `Official channel · ${model}`)
+        : (zh ? "已切换，请选择此供应商的模型" : "Provider switched; select a model");
+    } catch (error) {
+      state.message = `${switched ? (zh ? "配置已切换；" : "Configuration switched; ") : ""}${String(error?.message || error)}`;
+    } finally {
+      state.pending = false;
+      codexPlusModelPickerProviderChoices(list);
+      codexPlusModelPickerSchedule(0);
+    }
+  }
+
+  function codexPlusModelPickerOfficialModels(list, choices, state) {
+    const official = choices.filter((choice) => choice.channel === "official");
+    const previous = list.querySelector(".codex-plus-official-model-choices");
+    const selection = official.length ? codexPlusModelPickerSelection(list) : null;
+    const selected = typeof selection?.model === "string" ? selection.model : selection?.model?.model;
+    const signature = JSON.stringify([official, state.pending, state.message, selected]);
+    if (previous?.dataset.signature === signature) return;
+    previous?.remove();
+    if (!official.length) return;
+    const zh = codexPlusModelPickerText().providers === "供应商";
+    const section = codexPlusModelPickerElement("div", "codex-plus-official-model-choices");
+    section.dataset.signature = signature;
+    section.setAttribute("role", "group");
+    section.setAttribute("aria-label", zh ? "官方通道模型" : "Official channel models");
+    section.setAttribute("aria-busy", String(state.pending));
+    for (const choice of official) {
+      const title = codexPlusModelPickerElement("div", "codex-plus-official-model-title");
+      title.textContent = official.length === 1 ? (zh ? "官方通道" : "Official channel") : `${zh ? "官方通道" : "Official channel"} · ${choice.name}`;
+      section.appendChild(title);
+      const models = [...new Set((Array.isArray(choice.models) ? choice.models : []).filter((model) => typeof model === "string" && model))];
+      for (const model of models) {
+        const button = codexPlusModelPickerElement("button", "codex-plus-official-model-select");
+        button.type = "button";
+        button.dataset.providerId = choice.id;
+        button.dataset.model = model;
+        button.textContent = model;
+        button.title = `${choice.name} · ${model}`;
+        button.setAttribute("aria-pressed", String(choice.active === true && selected === model));
+        button.disabled = state.pending;
+        button.addEventListener("pointerdown", (event) => event.stopPropagation());
+        button.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+        });
+        button.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          return codexPlusModelPickerSelectProvider(list, choice, model);
+        });
+        section.appendChild(button);
+      }
+      if (!models.length) {
+        const note = codexPlusModelPickerElement("div", "codex-plus-official-model-note");
+        note.textContent = zh ? "官方模型目录尚未加载，请先切换官方通道" : "Switch to the official channel to load its model catalog";
+        section.appendChild(note);
+      }
+    }
+    const heading = codexPlusModelPickerHeading(list);
+    list.insertBefore(section, heading?.nextSibling || list.firstChild);
+  }
+
+  // 直连保持单一传输；官方模型选择同时提交通道和模型，不混入 API 原生目录。
   function codexPlusModelPickerProviderChoices(list) {
     // 状态不绑在 DOM 上：切换会刷新目录，原生菜单可能在请求结束前重建。
     const state = codexPlusModelPickerGroupsState.providerSelection ||= { pending: false, message: "", choices: [] };
     const choices = codexModelCatalog?.providerChoices || (state.pending ? state.choices : []);
     const previous = list.querySelector(".codex-plus-direct-provider-choices");
+    codexPlusModelPickerOfficialModels(list, Array.isArray(choices) ? choices : [], state);
     const signature = JSON.stringify([choices || [], state.pending, state.message]);
     if (previous?.dataset.signature === signature) return;
     const expanded = state.expanded ||= new Set();
@@ -15142,29 +15399,7 @@
         select.addEventListener("click", async (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (state.pending || choice.active) return;
-          state.pending = true;
-          state.message = zh ? "正在切换供应商…" : "Switching provider…";
-          codexPlusModelPickerProviderChoices(list);
-          let switched = false;
-          try {
-            const result = await postJson("/relay-profile/select", { profileId: choice.profileId, channel: choice.channel });
-            if (result?.status !== "ok") throw new Error(result?.message || "Provider switch failed");
-            switched = true;
-            if (typeof markCodexDirectProviderSwitch === "function") markCodexDirectProviderSwitch(result.activeRelayId);
-            const loaded = await loadBackendSettings();
-            if (!loaded) throw new Error(zh ? "设置刷新失败，请重新打开模型菜单" : "Settings refresh failed; reopen the model menu");
-            const catalog = await loadCodexModelCatalog(true);
-            if (catalog?.status === "failed") throw new Error(catalog.message || (zh ? "模型目录刷新失败" : "Model catalog refresh failed"));
-            codexPlusModelPickerGroupsState.signature = "";
-            state.message = zh ? "已切换，请选择此供应商的模型" : "Provider switched; select a model";
-          } catch (error) {
-            state.message = `${switched ? (zh ? "配置已切换；" : "Configuration switched; ") : ""}${String(error?.message || error)}`;
-          } finally {
-            state.pending = false;
-            codexPlusModelPickerProviderChoices(list);
-            codexPlusModelPickerSchedule(0);
-          }
+          return codexPlusModelPickerSelectProvider(list, choice);
         });
       card.appendChild(details);
       providers.appendChild(card);
@@ -15259,6 +15494,7 @@
       list.setAttribute(codexPlusModelPickerRecentsHookAttr, "true");
     }
     codexPlusModelPickerSyncRecents(list, rows, groups);
+    if (mode === "list") codexPlusModelPickerApplyOrder(list, groups);
     if (focusedGroupId && (mode === "list" || !codexPlusModelPickerGroupsState.activeGroupId)) {
       list.querySelector(`[${codexPlusModelPickerGroupIdAttr}="${cssEscapeValue(focusedGroupId)}"]`)?.focus({ preventScroll: true });
     }
@@ -15294,6 +15530,14 @@
       .codex-plus-direct-provider-preview summary{cursor:pointer;overflow-wrap:anywhere}
       .codex-plus-direct-provider-models{padding:7px 0;color:var(--color-token-text-secondary,#999);line-height:1.7;overflow-wrap:anywhere;white-space:normal}
       .codex-plus-direct-provider-status{padding-top:6px;font-size:11px;color:var(--color-token-text-secondary,#999)}
+      .codex-plus-official-model-choices{display:flex;flex-direction:column;flex:0 0 auto;min-width:0;padding:4px 2px;border-bottom:1px solid var(--color-token-border-default,rgba(128,128,128,.25))}
+      .codex-plus-official-model-title{padding:7px 8px;font-size:12px;font-weight:600;overflow-wrap:anywhere}
+      .codex-plus-official-model-select{display:block;box-sizing:border-box;width:100%;min-height:34px;height:auto;padding:7px 10px;border:0;border-radius:5px;background:transparent;color:inherit;font:inherit;text-align:start;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+      .codex-plus-official-model-select:hover{background:var(--color-token-bg-secondary,rgba(128,128,128,.12))}
+      .codex-plus-official-model-select[aria-pressed="true"]{background:var(--color-token-bg-secondary,rgba(128,128,128,.12));font-weight:600}
+      .codex-plus-official-model-select:focus-visible{outline:1px solid currentColor;outline-offset:-1px}
+      .codex-plus-official-model-select:disabled{opacity:.6;cursor:wait}
+      .codex-plus-official-model-note{padding:7px 8px;font-size:11px;color:var(--color-token-text-secondary,#999)}
       .codex-plus-model-provider-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px 4px;min-width:0}
       .codex-plus-model-group-header{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;min-width:0;width:100%;box-sizing:border-box;margin:0;padding:10px 4px 8px;border:1px solid transparent;border-radius:8px;background:none;color:var(--color-token-text-primary,#dfdfdf);font:inherit;font-size:11px;line-height:16px;font-weight:500;letter-spacing:0;text-align:center;cursor:pointer;user-select:none;appearance:none}
       .codex-plus-model-group-header:hover{background:var(--color-token-bg-secondary,rgba(255,255,255,.04));color:var(--color-token-text-primary,#dfdfdf)}
@@ -21250,7 +21494,7 @@
    *   - `agent/request`：params `{ agent, turn, step, signal }`，返回 `{ provider, model, reasoningEffort }`。
    * 同一条用户消息只跑一次这两条链（按 clientUserMessageId 缓存），结果套用到它的所有候选帧上。
    */
-  const codexPlusRpcInterceptorVersion = 8;
+  const codexPlusRpcInterceptorVersion = 9;
   const codexPlusRpcMiddlewareTimeoutMs = 5000;
   const codexPlusRpcOpaque = Symbol("codexPlusRpcOpaque");
   const codexPlusRpcSourceItem = Symbol("codexPlusRpcSourceItem");
@@ -21265,6 +21509,10 @@
 
   function codexPlusRpcContextEnabled() {
     return typeof codexPerModelContextEnabled === "function" && codexPerModelContextEnabled();
+  }
+
+  function codexPlusRpcConnectionEnabled() {
+    return typeof codexDirectProviderTurnRequired === "function" && codexDirectProviderTurnRequired();
   }
 
   function codexPlusRpcReceiverHost(port, expr) {
@@ -21521,18 +21769,22 @@
     const method = args[0];
     const refreshContext = hostId === "local" && codexPlusRpcContextEnabled()
       && ["thread/start", "thread/fork"].includes(method);
-    if (typeof method !== "string" || (!codexPlusRpcWantsRequestChain() && !refreshContext)) return null;
+    const refreshConnection = hostId === "local" && codexPlusRpcConnectionEnabled()
+      && ["thread/start", "thread/fork"].includes(method);
+    if (typeof method !== "string" || (!codexPlusRpcWantsRequestChain() && !refreshContext && !refreshConnection)) return null;
     const plan = async () => {
       const params = codexPlusRpcDecode(args[1]);
       const next = await codexPlusRpcRunRequestChain(method, params);
       if (next === params) return null;
       return ["push", [...expr.slice(0, 3), [method, codexPlusRpcEncode(next), ...args.slice(2)], ...expr.slice(4)], ...frame.slice(2)];
     };
-    if (refreshContext) {
+    if (refreshContext || refreshConnection) {
       plan.context = async (nextFrame) => {
         const nextExpr = nextFrame[1];
         const nextArgs = nextExpr[3];
-        const params = await prepareCodexThreadContextStart(method, codexPlusRpcDecode(nextArgs[1]), hostId);
+        let params = codexPlusRpcDecode(nextArgs[1]);
+        if (refreshConnection) params = await prepareCodexDirectProviderStart(method, params, hostId);
+        if (refreshContext) params = await prepareCodexThreadContextStart(method, params, hostId);
         return ["push", [...nextExpr.slice(0, 3), [method, codexPlusRpcEncode(params), ...nextArgs.slice(2)],
           ...nextExpr.slice(4)], ...nextFrame.slice(2)];
       };
@@ -21545,8 +21797,9 @@
     const expr = frame[1];
     const args = expr[3];
     const refreshContext = hostId === "local" && codexPlusRpcContextEnabled();
+    const refreshConnection = hostId === "local" && codexPlusRpcConnectionEnabled();
     if (!codexPlusRpcIsPlainObject(args[0]) || !Array.isArray(args[0].input)
-        || (!codexPlusRpcWantsTurnHooks() && !refreshContext)) return null;
+        || (!codexPlusRpcWantsTurnHooks() && !refreshContext && !refreshConnection)) return null;
     const plan = async (signal) => {
       let params = codexPlusRpcDecode(args[0]);
       const outcome = await codexPlusRpcProcessTurn({
@@ -21561,12 +21814,14 @@
       }
       return ["push", [...expr.slice(0, 3), [codexPlusRpcEncode(params), ...args.slice(1)], ...expr.slice(4)], ...frame.slice(2)];
     };
-    if (refreshContext) {
+    if (refreshContext || refreshConnection) {
       plan.context = async (nextFrame) => {
         if (nextFrame[1][2][0] !== "startConversation") return nextFrame;
         const nextExpr = nextFrame[1];
         const nextArgs = nextExpr[3];
-        const params = await prepareCodexThreadContextStart("thread/start", codexPlusRpcDecode(nextArgs[0]), hostId);
+        let params = codexPlusRpcDecode(nextArgs[0]);
+        if (refreshConnection) params = await prepareCodexDirectProviderStart("thread/start", params, hostId);
+        if (refreshContext) params = await prepareCodexThreadContextStart("thread/start", params, hostId);
         return ["push", [...nextExpr.slice(0, 3), [codexPlusRpcEncode(params), ...nextArgs.slice(1)],
           ...nextExpr.slice(4)], ...nextFrame.slice(2)];
       };
@@ -21581,7 +21836,8 @@
     const hasStart = codexPlusRpcIsPlainObject(value.start?.request) && Array.isArray(value.start.request.input);
     const hasSteer = codexPlusRpcIsPlainObject(value.steer) && Array.isArray(value.steer.input);
     const refreshContext = hasStart && value.executionHostId === "local" && codexPlusRpcContextEnabled();
-    if ((!hasStart && !hasSteer) || (!codexPlusRpcWantsTurnHooks() && !refreshContext)) return null;
+    const refreshConnection = hasStart && value.executionHostId === "local" && codexPlusRpcConnectionEnabled();
+    if ((!hasStart && !hasSteer) || (!codexPlusRpcWantsTurnHooks() && !refreshContext && !refreshConnection)) return null;
     const plan = async (signal) => {
       const decoded = codexPlusRpcDecode(value);
       const conversationId = decoded.conversationId;
@@ -21617,7 +21873,7 @@
       }
       return ["resolve", frame[1], codexPlusRpcEncode(decoded), ...frame.slice(3)];
     };
-    if (refreshContext) {
+    if (refreshContext || refreshConnection) {
       plan.context = async (nextFrame) => {
         if (nextFrame[0] !== "resolve") return nextFrame;
         const decoded = codexPlusRpcDecode(nextFrame[2]);
@@ -21626,7 +21882,7 @@
           client = await codexPlusAppServerClient("local");
         } catch (error) {
           // 本轮仅跳过无法连接的上下文增强，保留已应用的中间件改写。
-          if (!(error instanceof CodexPlusAppServerDiscoveryError)) throw error;
+          if (refreshConnection || !(error instanceof CodexPlusAppServerDiscoveryError)) throw error;
           sendCodexPlusDiagnostic("composer_context_fail_open", { errorMessage: error.message });
           return nextFrame;
         }
@@ -21639,8 +21895,12 @@
           if (method === "thread/resume" && params.config) return client.resumeThread(params);
           return client.sendRequest(method, params, options);
         };
-        await refreshCodexThreadModelBeforeTurn({ hostId: "local" }, sendRequest,
+        const directTurn = refreshConnection
+          ? await prepareCodexDirectProviderTurn({ hostId: "local" }, sendRequest,
+            "turn/start", decoded.start.request) : undefined;
+        if (refreshContext) await refreshCodexThreadModelBeforeTurn({ hostId: "local" }, sendRequest,
           "turn/start", decoded.start.request);
+        if (directTurn !== undefined) assertCodexDirectProviderTurnReady(directTurn);
         return nextFrame;
       };
       plan.contextFailure = (reason) => ["reject", frame[1], ["error", "Error", reason]];

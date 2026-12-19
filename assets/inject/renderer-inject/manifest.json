@@ -23,12 +23,12 @@
     {
       "name": "30-service-tier.js",
       "description": "供应商会话适配、请求桥接与原生状态模块定位",
-      "lines": 1051
+      "lines": 1058
     },
     {
       "name": "31-direct-provider-switch.js",
       "description": "菜单切换官方/API 后安全恢复本地空闲会话连接",
-      "lines": 94
+      "lines": 215
     },
     {
       "name": "31-config-read-deadline.js",
@@ -88,12 +88,12 @@
     {
       "name": "70-model-catalog.js",
       "description": "全局状态、模型目录、模型白名单与解锁",
-      "lines": 1641
+      "lines": 1652
     },
     {
       "name": "71-model-picker-groups.js",
       "description": "原生模型选择器供应商图标与折叠列表双视图、有效默认身份展示",
-      "lines": 2422
+      "lines": 2527
     },
     {
       "name": "80-session-share.js",
@@ -153,7 +153,7 @@
     {
       "name": "91-extension-rpc.js",
       "description": "拓展 RPC 层拦截：按 capnweb 帧接 agent/pre-step、agent/request 与 codex/request",
-      "lines": 623
+      "lines": 639
     },
     {
       "name": "92-extension-host.js",
