@@ -53,5 +53,8 @@
 - 旧会话只有在 `thread/read` 确认 `notLoaded` 后才允许恢复；新版仍为 loaded 时拒绝本轮并提示新建会话，不自动重发、不归档会话、不重启 Codex。
 - [V] `npm run check` 通过；前端全量测试 2023 项通过、2 项跳过；Chromium 真实 DOM 测试 25 项通过，覆盖列表/图标视图、窄窗口、官方模型点击与原生节点保持。
 - [V] 新增 `direct-provider-switch-runtime.manual.ts`，执行真实本机 app-server 和本地 HTTP/SSE 合成上游：API A → API B（同名 provider 换地址）→ openai 身份模拟通道 → API A，新会话四条消息各只发送一次，路径与所选通道一致；旧会话发送在准备阶段被拒绝。未使用真实账号或真实收费服务。
-- [V] Rust 当前传输字段隔离、公开目录与路由契约相关 lib 测试 5 项通过；供应商选择、切换隔离及纯 API 认证集成测试 30 项通过。构建启动结果在本轮交付后补记。
+- [V] Rust 当前传输字段隔离、公开目录与路由契约相关 lib 测试 5 项通过；供应商选择、切换隔离及纯 API 认证集成测试 30 项通过。
 - [T] 本版尚未实现当前 Codex 已加载旧会话内无缝切换额度。官方模拟通道只验证 provider 和 URL 路由，不验证真实 OAuth 额度、模型权限或计费。
+- 本机构建首次因 F 盘空间不足失败。为继续构建，将单个未运行的调试静态库 `target/debug/deps/codex_plus_manager_lib.lib` 可恢复地迁到 `E:/RoseCode-build-cache/official-model-menu-20261219/debug-codex_plus_manager_lib.lib`（1,709,363,960 字节）；需要调试缓存时，停止编译后移回原路径，不覆盖同名文件。
+- [V] 前端 `vite:build` 与本机 release 构建通过；固定实例 `F:/RoseCode/RoseCode.exe` 已替换并启动，文件版本 `1.0.15`、窗口存在。安装文件与构建文件 SHA256 一致：`A1892E41D9B08B86CE1E90E6EF22AD830A31159D87A543F062AE22795A93E60A`。未停止 Codex，未启动独立 ClaudeMom。
+- Git 快照：功能提交 `dc8813ac2`，发版提交 `b457c882e`，tag `v1.0.15`。GitHub Release assets run `50481770445`；发布状态以 GitHub 最终附件与 CI 结果为准。
