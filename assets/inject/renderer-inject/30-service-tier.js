@@ -204,6 +204,8 @@
         fallbackReason = "thread_state_unavailable";
       } else if (status !== "notLoaded") {
         if (read.thread.modelProvider !== target) {
+          const switching = window.__codexPlusDirectProviderSwitch;
+          if (status === "idle" && switching?.profileId === codexPlusBackendSettings.activeRelayId) return params;
           throw new Error("此会话仍使用旧供应商连接，请重新启动 Codex 后重试");
         }
         return params;

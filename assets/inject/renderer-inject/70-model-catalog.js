@@ -1117,6 +1117,7 @@
         (nextOptions) => originalSendRequest(method, params, nextOptions), client.hostId);
       if (managed) return await managed;
       const requestMethod = appServerModelRequestMethod(String(method || ""), params);
+      const directProviderState = window.__codexPlusDirectProviderSwitch;
       let providerRefreshFailed = false;
       const managedAggregateTurn = requestMethod === "turn/start"
         && client.hostId === "local" && !!codexManagedSessionConnection();
@@ -1141,6 +1142,8 @@
       const connectionParams = await prepareCodexManagedSessionConnection(String(method || ""),
         resumeParams, client.hostId, originalSendRequest);
       const nextParams = await prepareCodexThreadContextStart(String(method || ""), connectionParams, client.hostId);
+      const directTurn = typeof prepareCodexDirectProviderTurn === "function"
+        ? await prepareCodexDirectProviderTurn(client, originalSendRequest, String(method || ""), nextParams, options) : undefined;
       const modelContextRefresh = await refreshCodexThreadModelBeforeTurn(
         client,
         originalSendRequest,
@@ -1148,6 +1151,7 @@
         nextParams,
         options
       );
+      if (directTurn !== undefined) assertCodexDirectProviderTurnReady(directTurn);
       const managedTurn = await sendCodexManagedSessionTurn(client, originalSendRequest,
         String(method || ""), nextParams, options, modelContextRefresh);
       if (managedTurn) return managedTurn.result;
@@ -1155,6 +1159,7 @@
         () => originalSendRequest(method, nextParams, options));
       verifyCodexPureApiResumeResult(String(method || ""), nextParams, result, client.hostId);
       noteCodexManagedSessionStart(String(method || ""), nextParams, result, client.hostId);
+      if (typeof noteCodexDirectProviderStart === "function") noteCodexDirectProviderStart(String(method || ""), nextParams, result, client.hostId, directProviderState);
       noteCodexThreadRuntimeContext(String(method || ""), nextParams, result, client.hostId);
       const threadState = codexThreadModelRequestState(String(method || ""), nextParams, result);
       if (modelContextRefresh !== false && threadState.threadId && threadState.model
@@ -1368,6 +1373,7 @@
         (nextOptions) => originalSendRequest.call(client, method, params, nextOptions), client.hostId);
       if (managed) return await managed;
       const requestMethod = appServerModelRequestMethod(String(method || ""), params);
+      const directProviderState = window.__codexPlusDirectProviderSwitch;
       let providerRefreshFailed = false;
       const managedAggregateTurn = requestMethod === "turn/start"
         && client.hostId === "local" && !!codexManagedSessionConnection();
@@ -1394,6 +1400,8 @@
       const connectionParams = await prepareCodexManagedSessionConnection(String(method || ""),
         resumeParams, client.hostId, originalSendRequest.bind(client));
       const nextParams = await prepareCodexThreadContextStart(String(method || ""), connectionParams, client.hostId);
+      const directTurn = typeof prepareCodexDirectProviderTurn === "function"
+        ? await prepareCodexDirectProviderTurn(client, originalSendRequest.bind(client), String(method || ""), nextParams, options) : undefined;
       const modelContextRefresh = await refreshCodexThreadModelBeforeTurn(
         client,
         originalSendRequest.bind(client),
@@ -1401,6 +1409,7 @@
         nextParams,
         options
       );
+      if (directTurn !== undefined) assertCodexDirectProviderTurnReady(directTurn);
       const managedTurn = await sendCodexManagedSessionTurn(client, originalSendRequest.bind(client),
         String(method || ""), nextParams, options, modelContextRefresh);
       if (managedTurn) return managedTurn.result;
@@ -1408,6 +1417,7 @@
         () => originalSendRequest.call(client, method, nextParams, options));
       verifyCodexPureApiResumeResult(String(method || ""), nextParams, result, client.hostId);
       noteCodexManagedSessionStart(String(method || ""), nextParams, result, client.hostId);
+      if (typeof noteCodexDirectProviderStart === "function") noteCodexDirectProviderStart(String(method || ""), nextParams, result, client.hostId, directProviderState);
       noteCodexThreadRuntimeContext(String(method || ""), nextParams, result, client.hostId);
       const threadState = codexThreadModelRequestState(String(method || ""), nextParams, result);
       if (modelContextRefresh !== false && threadState.threadId && threadState.model

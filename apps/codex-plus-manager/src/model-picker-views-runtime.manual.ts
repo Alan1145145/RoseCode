@@ -30,7 +30,9 @@ export async function launchPickerBrowser() {
   assert.ok(playwright, "Playwright is required; use an existing package via CODEX_PLUS_PLAYWRIGHT_MODULE.");
   return await playwright.chromium.launch({
     headless: true,
-    ...(process.platform === "win32" ? { channel: "msedge" } : {}),
+    ...(process.env.CODEX_PLUS_PICKER_BROWSER_PATH
+      ? { executablePath: process.env.CODEX_PLUS_PICKER_BROWSER_PATH }
+      : process.platform === "win32" ? { channel: "msedge" } : {}),
   });
 }
 

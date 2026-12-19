@@ -13,6 +13,7 @@ class Node {
   parent: Node | null = null;
   textContent = "";
   disabled = false;
+  open = false;
   tag: string;
   className: string;
   constructor(tag: string, className = "") { this.tag = tag; this.className = className; }
@@ -23,7 +24,7 @@ class Node {
   remove() { this.parent!.children = this.parent!.children.filter(node => node !== this); }
   querySelectorAll(selector: string): Node[] {
     return this.children.flatMap(node => [
-      ...(selector === node.tag || selector === `.${node.className}` ? [node] : []),
+      ...(selector === node.tag || selector === `.${node.className}` || (selector === "details[open]" && node.tag === "details" && node.open) ? [node] : []),
       ...node.querySelectorAll(selector),
     ]);
   }
@@ -39,6 +40,7 @@ function harness() {
   const calls: unknown[] = [];
   let respond: (value: unknown) => void = () => {};
   let refreshes = 0;
+  let settingsLoaded = true;
   const state = { signature: "old" };
   const render = new Function(
     "codexModelCatalog", "codexPlusModelPickerElement", "codexPlusModelPickerText", "postJson",
@@ -51,9 +53,10 @@ function harness() {
   }, () => ({ providers: "供应商" }), (path: string, payload: unknown) => {
     calls.push([path, payload]);
     return new Promise(resolve => { respond = resolve; });
-  }, async () => { refreshes++; }, async () => { refreshes++; }, state, () => { refreshes++; });
+  }, async () => { refreshes++; return settingsLoaded; }, async () => { refreshes++; return { status: "ok" }; }, state, () => { refreshes++; });
   const list = new Node("div");
   return { render: () => render(list), list, catalog, calls, state,
+    failSettingsRefresh: () => { settingsLoaded = false; },
     respond: (value: unknown) => respond(value), refreshes: () => refreshes };
 }
 const click = (node: Node) => node.listeners.click({ preventDefault() {}, stopPropagation() {} });
@@ -78,13 +81,20 @@ test("各供应商和额度通道模型独立展示，重复扫描保留展开�
   const section = h.list.children[0];
   const previews = section.querySelectorAll(".codex-plus-direct-provider-models");
   assert.deepEqual(previews.map(node => node.textContent), ["shared · api-only", "shared · official-only", "other-only"]);
-  assert.equal(section.querySelectorAll("button").length, 2);
+  assert.equal(section.querySelectorAll("button").length, 3);
+  for (const button of section.querySelectorAll("button")) {
+    assert.equal(button.parent?.tag, "div", "切换按钮不能藏在折叠模型预览里");
+    assert.equal(button.className, "codex-plus-direct-provider-select");
+  }
   for (const node of section.querySelectorAll("details")) assert.equal(node.attrs["data-codex-plus-ext"], "builtin-model-picker-groups");
+  section.querySelectorAll("details")[1].open = true;
+  section.querySelectorAll("details")[1].listeners.toggle();
   h.render();
   assert.equal(h.list.children[0], section);
   h.catalog.providerChoices[2].models = ["new-model"];
   h.render();
   assert.notEqual(h.list.children[0], section);
+  assert.equal(h.list.querySelectorAll("details")[1].open, true);
   h.catalog.providerChoices = [];
   h.render();
   assert.equal(h.list.children.length, 0);
@@ -94,22 +104,38 @@ test("切换仅提交供应商身份和通道，阻止重复提交，失败不�
   const h = harness();
   h.render();
   const section = h.list.children[0];
-  const button = section.querySelectorAll("button")[0];
+  const button = section.querySelectorAll("button")[1];
   const pending = click(button);
-  assert.equal(button.disabled, true);
+  assert.equal(h.list.querySelectorAll("button").every(node => node.disabled), true);
   await click(button);
   assert.deepEqual(h.calls, [["/relay-profile/select", { profileId: "a", channel: "official" }]]);
   h.render();
-  assert.equal(h.list.children[0], section);
+  assert.equal(h.list.children[0].attrs["aria-busy"], "true");
+  // 模拟目录刷新、菜单 DOM 重建后，单飞状态仍在。
+  h.list.children[0].remove();
+  h.render();
+  await click(h.list.querySelectorAll("button")[2]);
+  assert.equal(h.calls.length, 1);
   h.respond({ status: "failed", message: "切换已回滚" });
   await pending;
-  assert.equal(h.refreshes(), 0);
+  assert.equal(h.refreshes(), 1); // 失败后也要重扫菜单，恢复按钮。
   assert.equal(h.state.signature, "old");
-  assert.equal(section.querySelector(".codex-plus-direct-provider-status")!.textContent, "切换已回滚");
-  assert.equal(button.disabled, false);
-  const retry = click(button);
-  h.respond({ status: "ok" });
+  assert.equal(h.list.querySelector(".codex-plus-direct-provider-status")!.textContent, "切换已回滚");
+  assert.equal(h.list.querySelectorAll("button").every(node => !node.disabled), true);
+  const retry = click(h.list.querySelectorAll("button")[1]);
+  h.respond({ status: "ok", activeRelayId: "a-official" });
   await retry;
-  assert.equal(h.refreshes(), 3);
+  assert.equal(h.refreshes(), 4);
   assert.equal(h.state.signature, "");
+});
+
+test("后端已切换但设置读取失败时不误报已刷新成功，按钮仍可重试", async () => {
+  const h = harness();
+  h.render();
+  h.failSettingsRefresh();
+  const pending = click(h.list.querySelectorAll("button")[1]);
+  h.respond({ status: "ok", activeRelayId: "a-official" });
+  await pending;
+  assert.match(h.list.querySelector(".codex-plus-direct-provider-status")!.textContent, /配置已切换.*设置刷新失败/);
+  assert.equal(h.list.children[0].attrs["aria-busy"], "false");
 });

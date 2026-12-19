@@ -394,7 +394,10 @@ pub async fn handle_bridge_request(
             if result.is_ok() {
                 crate::settings::notify_external_settings_change();
             }
-            settings_value(&ctx, result).await
+            result.map(|settings| json!({
+                "status": "ok",
+                "activeRelayId": settings.active_relay_id,
+            }))
         }
         "/settings/set" => {
             let result = ctx.settings.set_settings(payload.clone()).await;
@@ -1396,6 +1399,49 @@ fn managed_session_connection(settings: &BackendSettings) -> Value {
 #[cfg(test)]
 mod provider_catalog_tests {
     use super::*;
+
+    struct SelectionSettings(bool);
+
+    #[async_trait]
+    impl BridgeSettingsService for SelectionSettings {
+        async fn get_settings(&self) -> anyhow::Result<BackendSettings> {
+            anyhow::bail!("此回包不应再次读取设置")
+        }
+
+        async fn set_settings(&self, _: Value) -> anyhow::Result<BackendSettings> {
+            anyhow::bail!("不允许整份设置写入")
+        }
+
+        async fn select_relay_profile(&self, payload: Value) -> anyhow::Result<BackendSettings> {
+            assert_eq!(payload, json!({ "profileId": "vendor", "channel": "official" }));
+            anyhow::ensure!(self.0, "切换已回滚");
+            let mut settings = BackendSettings::default();
+            settings.active_relay_id = "rosecode-official-vendor".into();
+            settings.relay_profiles[0].api_key = "fixture-private-key".into();
+            Ok(settings)
+        }
+    }
+
+    #[tokio::test]
+    async fn selection_route_returns_explicit_success_without_settings_or_credentials() {
+        for success in [true, false] {
+            let ctx = BridgeContext::new(
+                Arc::new(SelectionSettings(success)),
+                Arc::new(CoreRuntimeService::new(0, StatusStore::new(PathBuf::from("unused-test-status.json")))),
+                Arc::new(UnavailableDataService),
+            );
+            let result = handle_bridge_request(ctx, "/relay-profile/select",
+                json!({ "profileId": "vendor", "channel": "official" })).await;
+            if success {
+                assert_eq!(result, json!({ "status": "ok", "activeRelayId": "rosecode-official-vendor" }));
+            } else {
+                assert_eq!(result["status"], "failed");
+                assert!(result.get("activeRelayId").is_none());
+            }
+            assert!(!result.to_string().contains("fixture-private-key"));
+            assert!(result.get("relayProfiles").is_none());
+        }
+    }
 
     #[test]
     fn other_provider_models_and_billing_channel_invalidate_catalog() {

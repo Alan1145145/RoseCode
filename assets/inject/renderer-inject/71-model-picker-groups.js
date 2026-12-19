@@ -1896,68 +1896,100 @@
    */
   // 直连保持单一传输：先明确切换供应商/额度通道，再由原生菜单选择该家的模型。
   function codexPlusModelPickerProviderChoices(list) {
-    const choices = codexModelCatalog?.providerChoices;
+    // 状态不绑在 DOM 上：切换会刷新目录，原生菜单可能在请求结束前重建。
+    const state = codexPlusModelPickerGroupsState.providerSelection ||= { pending: false, message: "", choices: [] };
+    const choices = codexModelCatalog?.providerChoices || (state.pending ? state.choices : []);
     const previous = list.querySelector(".codex-plus-direct-provider-choices");
-    const signature = JSON.stringify(choices || []);
-    if (previous?.dataset.busy || previous?.dataset.signature === signature) return;
+    const signature = JSON.stringify([choices || [], state.pending, state.message]);
+    if (previous?.dataset.signature === signature) return;
+    const expanded = state.expanded ||= new Set();
+    const scrollTop = previous?.querySelector(".codex-plus-direct-provider-list")?.scrollTop ?? state.scrollTop ?? 0;
     previous?.remove();
     if (!Array.isArray(choices) || !choices.length) return;
+    state.choices = choices;
     const zh = codexPlusModelPickerText().providers === "供应商";
     const section = codexPlusModelPickerElement("div", "codex-plus-direct-provider-choices");
     section.dataset.signature = signature;
+    section.setAttribute("role", "group");
+    section.setAttribute("aria-label", zh ? "供应商与额度通道" : "Providers and billing channels");
+    section.setAttribute("aria-busy", String(state.pending));
     const title = codexPlusModelPickerElement("div", "codex-plus-direct-provider-title");
     title.textContent = zh ? "供应商与额度通道" : "Providers and billing channels";
     section.appendChild(title);
     const status = codexPlusModelPickerElement("div", "codex-plus-direct-provider-status");
     status.setAttribute("role", "status");
-    status.textContent = zh ? "切换供应商后，在下方选择模型" : "Switch provider, then select a model below";
+    status.textContent = state.message || (zh ? "直接点击通道切换，再在下方选择模型" : "Select a channel, then choose a model below");
+    const providers = codexPlusModelPickerElement("div", "codex-plus-direct-provider-list");
     for (const choice of choices) {
-      const details = codexPlusModelPickerElement("details", "codex-plus-direct-provider");
-      details.open = choice.active === true;
+      const card = codexPlusModelPickerElement("div", "codex-plus-direct-provider");
+      const select = codexPlusModelPickerElement("button", "codex-plus-direct-provider-select");
+      select.type = "button";
+      select.dataset.providerId = choice.id;
+      select.setAttribute("aria-pressed", String(choice.active === true));
+      select.disabled = state.pending;
+      const name = codexPlusModelPickerElement("span", "codex-plus-direct-provider-name");
+      name.textContent = choice.name;
+      const action = codexPlusModelPickerElement("span", "codex-plus-direct-provider-action");
+      action.textContent = choice.active ? (zh ? "当前" : "Current") : (zh ? "切换" : "Switch");
+      select.appendChild(name);
+      select.appendChild(action);
+      card.appendChild(select);
+      // 只有模型预览可折叠；切换按钮始终可见，不藏在 details 中。
+      const details = codexPlusModelPickerElement("details", "codex-plus-direct-provider-preview");
+      details.dataset.providerId = choice.id;
+      details.open = expanded.has(choice.id);
+      details.addEventListener("toggle", () => {
+        if (details.open) expanded.add(choice.id);
+        else expanded.delete(choice.id);
+      });
       const summary = codexPlusModelPickerElement("summary", "");
       const models = Array.isArray(choice.models) ? choice.models : [];
-      summary.textContent = `${choice.name}${choice.active ? (zh ? " · 当前" : " · Current") : ""} · ${models.length || (choice.channel === "official" ? (zh ? "原生" : "Native") : 0)}`;
+      summary.textContent = models.length ? (zh ? `查看 ${models.length} 个模型` : `View ${models.length} models`)
+        : (choice.channel === "official" ? (zh ? "查看官方模型说明" : "Official model availability") : (zh ? "尚未配置模型" : "No models configured"));
       details.appendChild(summary);
       const preview = codexPlusModelPickerElement("div", "codex-plus-direct-provider-models");
       preview.textContent = models.length ? models.join(" · ") : choice.channel === "official"
         ? (zh ? "官方模型按登录账号加载，切换后查看" : "Official models load for the signed-in account")
         : (zh ? "请在供应商设置中拉取或填写模型" : "Configure models in provider settings");
       details.appendChild(preview);
-      if (!choice.active) {
-        const select = codexPlusModelPickerElement("button", "codex-plus-model-group-toolbar-button");
-        select.type = "button";
-        select.textContent = zh ? "使用此供应商" : "Use this provider";
         select.addEventListener("click", async (event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (section.dataset.busy) return;
-          section.dataset.busy = "true";
-          section.querySelectorAll("button").forEach((button) => { button.disabled = true; });
-          status.textContent = zh ? "正在切换供应商…" : "Switching provider…";
+          if (state.pending || choice.active) return;
+          state.pending = true;
+          state.message = zh ? "正在切换供应商…" : "Switching provider…";
+          codexPlusModelPickerProviderChoices(list);
+          let switched = false;
           try {
             const result = await postJson("/relay-profile/select", { profileId: choice.profileId, channel: choice.channel });
             if (result?.status !== "ok") throw new Error(result?.message || "Provider switch failed");
-            await loadBackendSettings();
-            await loadCodexModelCatalog(true);
+            switched = true;
+            if (typeof markCodexDirectProviderSwitch === "function") markCodexDirectProviderSwitch(result.activeRelayId);
+            const loaded = await loadBackendSettings();
+            if (!loaded) throw new Error(zh ? "设置刷新失败，请重新打开模型菜单" : "Settings refresh failed; reopen the model menu");
+            const catalog = await loadCodexModelCatalog(true);
+            if (catalog?.status === "failed") throw new Error(catalog.message || (zh ? "模型目录刷新失败" : "Model catalog refresh failed"));
             codexPlusModelPickerGroupsState.signature = "";
-            codexPlusModelPickerSchedule(0);
-            status.textContent = zh ? "已切换，请选择此供应商的模型" : "Provider switched; select a model";
+            state.message = zh ? "已切换，请选择此供应商的模型" : "Provider switched; select a model";
           } catch (error) {
-            status.textContent = String(error?.message || error);
+            state.message = `${switched ? (zh ? "配置已切换；" : "Configuration switched; ") : ""}${String(error?.message || error)}`;
           } finally {
-            delete section.dataset.busy;
-            section.querySelectorAll("button").forEach((button) => { button.disabled = false; });
+            state.pending = false;
+            codexPlusModelPickerProviderChoices(list);
+            codexPlusModelPickerSchedule(0);
           }
         });
-        details.appendChild(select);
-      }
-      section.appendChild(details);
+      card.appendChild(details);
+      providers.appendChild(card);
     }
+    section.appendChild(providers);
+    providers.addEventListener("scroll", () => { state.scrollTop = providers.scrollTop; });
     section.appendChild(status);
     for (const type of ["click", "pointerdown", "keydown"]) {
       section.addEventListener(type, (event) => event.stopPropagation());
     }
     list.insertBefore(section, list.firstChild);
+    providers.scrollTop = scrollTop;
   }
 
   function codexPlusModelPickerPatch(list) {
@@ -2061,10 +2093,18 @@
     style.id = codexPlusModelPickerGroupsStyleId;
     style.setAttribute("data-codex-plus-ext", codexPlusModelPickerGroupsExtMark);
     style.textContent = `
-      .codex-plus-direct-provider-choices{padding:8px;max-height:260px;overflow:auto;border-bottom:1px solid var(--color-token-border-default,rgba(128,128,128,.25));font-size:12px}
+      .codex-plus-direct-provider-choices{display:flex;flex-direction:column;flex:0 0 auto;min-width:0;width:100%;box-sizing:border-box;padding:8px;border-bottom:1px solid var(--color-token-border-default,rgba(128,128,128,.25));font-size:12px;white-space:normal}
       .codex-plus-direct-provider-title{font-weight:600;margin-bottom:6px}
-      .codex-plus-direct-provider{padding:6px 0}
-      .codex-plus-direct-provider summary{cursor:pointer;overflow-wrap:anywhere}
+      .codex-plus-direct-provider-list{max-height:min(260px,40vh);min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+      .codex-plus-direct-provider{min-width:0;padding:4px 0}
+      .codex-plus-direct-provider-select{display:flex;align-items:center;justify-content:space-between;gap:8px;box-sizing:border-box;width:100%;min-width:0;min-height:36px;height:auto;padding:7px 9px;border:1px solid var(--color-token-border-default,rgba(128,128,128,.25));border-radius:6px;background:transparent;color:inherit;font:inherit;line-height:1.5;white-space:normal;text-align:start;cursor:pointer}
+      .codex-plus-direct-provider-select[aria-pressed="true"]{background:var(--color-token-bg-secondary,rgba(128,128,128,.12));border-color:currentColor}
+      .codex-plus-direct-provider-select:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+      .codex-plus-direct-provider-select:disabled{opacity:.6;cursor:wait}
+      .codex-plus-direct-provider-name{flex:1;min-width:0;overflow-wrap:anywhere}
+      .codex-plus-direct-provider-action{flex:none;font-size:11px}
+      .codex-plus-direct-provider-preview{padding:5px 9px 0}
+      .codex-plus-direct-provider-preview summary{cursor:pointer;overflow-wrap:anywhere}
       .codex-plus-direct-provider-models{padding:7px 0;color:var(--color-token-text-secondary,#999);line-height:1.7;overflow-wrap:anywhere;white-space:normal}
       .codex-plus-direct-provider-status{padding-top:6px;font-size:11px;color:var(--color-token-text-secondary,#999)}
       .codex-plus-model-provider-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:6px 4px;min-width:0}

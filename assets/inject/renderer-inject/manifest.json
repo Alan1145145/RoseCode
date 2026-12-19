@@ -23,7 +23,12 @@
     {
       "name": "30-service-tier.js",
       "description": "供应商会话适配、请求桥接与原生状态模块定位",
-      "lines": 1049
+      "lines": 1051
+    },
+    {
+      "name": "31-direct-provider-switch.js",
+      "description": "菜单切换官方/API 后安全恢复本地空闲会话连接",
+      "lines": 94
     },
     {
       "name": "31-config-read-deadline.js",
@@ -83,12 +88,12 @@
     {
       "name": "70-model-catalog.js",
       "description": "全局状态、模型目录、模型白名单与解锁",
-      "lines": 1631
+      "lines": 1641
     },
     {
       "name": "71-model-picker-groups.js",
       "description": "原生模型选择器供应商图标与折叠列表双视图、有效默认身份展示",
-      "lines": 2382
+      "lines": 2422
     },
     {
       "name": "80-session-share.js",
